@@ -1,0 +1,41 @@
+# PlateCut 雲端打包：推到 main（或在 Actions 頁按 Run workflow）就在 Windows 雲端電腦上
+#  1) 檢查程式檔、模組  2) 自我測試  3) PyInstaller 打包 EXE  4) 做出更新包、完整安裝包，放到 Releases（標籤 v<版本>）
+name: Build PlateCut
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - name: 讀版本
+        id: v
+        shell: bash
+        run: echo "ver=$(python tools/make_release.py --version)" >> $GITHUB_OUTPUT
+      - name: 裝打包工具
+        run: |
+          python -m pip install --disable-pip-version-check -q --upgrade pip
+          python -m pip install --disable-pip-version-check -q "PySide6-Essentials>=6.8,<7" pyinstaller
+      - name: 檢查模組
+        run: python tools/check_imports.py
+      - name: 自我測試
+        run: python build/selftest.py app tests
+      - name: 打包 EXE
+        run: python -m PyInstaller --noconfirm --clean --onedir --windowed --name PlateCut --icon PlateCut.ico --paths build --distpath dist --workpath work --specpath work --hidden-import _deps build/launcher.py
+      - name: 做 Release 檔案
+        run: python tools/make_release.py --dist dist/PlateCut --out out
+      - name: 發到 Releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "v${{ steps.v.outputs.ver }}" >/dev/null 2>&1; then echo "v${{ steps.v.outputs.ver }} 已經發過了（要發新版請改 APP_VERSION）"; exit 0; fi
+          gh release create "v${{ steps.v.outputs.ver }}" out/*.zip out/update.json --title "PlateCut V${{ steps.v.outputs.ver }}" --notes "見 app/CHANGELOG.json"

@@ -1,0 +1,86 @@
+"""PlateCut 自我測試。用法：python selftest.py <app 資料夾> <tests 資料夾>
+在暫存資料夾裡跑，不會動到真正的設定和檔案：
+  1. 每個程式檔都能編譯
+  2. 讀測試用的 STEP（BM0101）：板厚 2、外框 47.3 × 31.5、12 圈輪廓
+  3. 排 10 個在 300 × 80：1 片、刀路範圍 X 2.255～252.245、Y 2.255～69.745（跟 Mastercam 手動做的一樣）
+  4. NC 自我檢查沒有問題、每一圈回到起點、結尾 Z25／M5／M30
+  5. 開伺服器：/api/hello、上傳 STEP、算刀路、模擬
+"""
+import sys, os, shutil, tempfile, json, py_compile, pathlib, traceback, urllib.request, time
+
+SRC = pathlib.Path(sys.argv[1]).resolve(); TESTS = pathlib.Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else SRC.parent / 'tests'
+RES = []
+
+
+def check(name, cond, info=''):
+    tag = 'PASS' if cond else 'FAIL'
+    print(f'  [{tag}] {name}' + (f'  ({info})' if info else ''), flush=True); RES.append((tag, name))
+    return cond
+
+
+for f in sorted(SRC.glob('*.py')):
+    try: py_compile.compile(str(f), doraise=True); check(f'compile {f.name}', True)
+    except Exception as ex: check(f'compile {f.name}', False, str(ex))
+
+tmp = pathlib.Path(tempfile.mkdtemp(prefix='pc_selftest_'))
+try:
+    shutil.copytree(SRC, tmp / 'app', ignore=shutil.ignore_patterns('__pycache__'))
+    sys.path.insert(0, str(tmp / 'app'))
+    import step2d, job, cam, sim
+    stp = TESTS / 'BM0101-20260717.STEP'
+    parts = step2d.load_step(stp)
+    check('讀 STEP', len(parts) == 1)
+    p = parts[0]; bx = p.bbox
+    check('板厚 2', abs(p.thickness - 2) < 1e-6, p.thickness)
+    check('外框 47.3 × 31.5', abs(bx[2] - bx[0] - 47.3) < 1e-3 and abs(bx[3] - bx[1] - 31.5) < 1e-3, bx)
+    check('12 圈輪廓', len(p.through) == 12, len(p.through))
+    d = p.to_json(); d['qty'] = 10
+    tool = {'id': 'T223', 'no': 223, 'dia': 1.49}; mat = {'rpm': 24000, 'feed': 1200, 'plunge': 600, 'step': 1.1}
+    r = job.run([d], {'L': 300, 'W': 80, 'T': 2}, tool, mat, {}, trim={'mode': 'auto'})
+    s = r['sheets'][0]
+    check('1 片 10 個', len(r['sheets']) == 1 and s['count'] == 10)
+    check('刀路範圍跟 Mastercam 一樣', s['range'] == [2.255, 2.255, 252.245, 69.745], s['range'])
+    check('NC 自我檢查', not s['stats']['problems'], s['stats']['problems'])
+    nc = s['nc']; tail = [l for l in nc.splitlines() if l.strip() and l != '%'][-3:]
+    check('結尾 Z25／M5／M30', 'Z25.' in tail[0] and 'M5' in tail[1] and 'M30' in tail[2], tail)
+    check('沒有中文、括號、G28', all(ord(c) < 128 for c in nc) and '(' not in nc and 'G28' not in nc)
+    check('分 2 層 -1.05／-2.1', 'Z-1.05' in nc and 'Z-2.1' in nc)
+    check('自動裁板：直切 X', s['trim'] and s['trim']['bends'] == 0, s['trim'])
+    t = s['stats']['time_s'] / 60
+    check('時間 7～10 分鐘', 7 <= t <= 10, round(t, 1))
+    sm = sim.parse(nc)
+    check('模擬', len(sm['moves']) > 1000 and abs(sm['zmin'] + 2.1) < 1e-6)
+    # 尖角：不能切到外形
+    import geom
+    L = [('L', (0, 0), (40, 0)), ('L', (40, 0), (40, 10)), ('L', (40, 10), (20, 10)), ('L', (20, 10), (20, 30)), ('L', (20, 30), (0, 30)), ('L', (0, 30), (0, 0))]
+    o, w = geom.offset_left(geom.orient_material_right(L, False), 0.745)
+    check('尖的內角：自動讓刀', geom.is_closed(o) and any('內角' in x for x in w))
+    # 伺服器
+    import cfg as cfgmod, web
+    root = tmp / 'root'; (root / 'Data').mkdir(parents=True)
+    A = web.App(cfgmod.Cfg(root / 'Data' / 'settings.json'), root, 'selftest', lambda m: None)
+    port = 18481
+    srv = web.start(A, port); time.sleep(0.3)
+    op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    def call(path, data=None, headers=None):
+        req = urllib.request.Request(f'http://127.0.0.1:{port}{path}', data=data, headers=headers or {})
+        with op.open(req, timeout=20) as rr: return json.loads(rr.read().decode('utf-8'))
+    check('伺服器 hello', call('/api/hello').get('app') == 'PlateCut')
+    j = call('/api/step', stp.read_bytes(), {'X-Filename': 'BM0101-20260717.STEP'})
+    check('上傳 STEP', j.get('ok') and len(j['parts']) == 1)
+    body = json.dumps({'parts': [{'id': j['parts'][0]['id'], 'qty': 10}], 'sheet': {'L': 300, 'W': 80, 'T': 2}, 'tool': 'T223', 'mat': '電木', 'spacing': 3, 'margin': 3, 'trim': {'mode': 'auto'}}).encode()
+    rr = call('/api/run', body, {'Content-Type': 'application/json'})
+    check('算刀路＋存 NC', rr.get('ok') and (root / 'NC輸出' / rr['result']['sheets'][0]['file']).exists())
+    try:
+        call('/api/state', headers={'X-Forwarded-For': '100.1.2.3'}); check('手機沒登入要擋', False)
+    except urllib.error.HTTPError as ex:
+        check('手機沒登入要擋', ex.code == 401)
+    srv.shutdown()
+except Exception:
+    traceback.print_exc(); check('執行', False)
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+
+bad = [n for t, n in RES if t == 'FAIL']
+print(f'\nSELFTEST: {len(RES) - len(bad)} PASS, {len(bad)} FAIL')
+sys.exit(1 if bad else 0)

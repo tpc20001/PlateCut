@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+work/
+out/
+dist/
+app_backup/
+Data/
+LOG/
+UPDATE/
+*.part

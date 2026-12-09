@@ -1,0 +1,519 @@
+"""排版 → 刀路 → NC（照工廠的規矩）.
+
+固定的規矩（跟手動用 Mastercam 做出來的一樣）：
+  - 零點：XY 在板材左下角；Z0＝零件頂面
+  - 順序：每個零件先做口袋（淺到深），最後外形；外形每一層先切孔、最後才切外框（零件最後才掉下來）
+  - 分層：總深平均分，刀數＝無條件進位(總深 ÷ 每層上限)
+  - 提刀：加工中 8；程式最後抬到 25 再 M5 停主軸、M30
+  - 空中往下：從進給平面 2 用空中速率（預設 F1200）降到「上一層深度＋0.2」，碰到料才用下刀速率
+  - 補正：電腦補正、順銑（外框順時針、孔逆時針）；沒有進退刀
+  - 輸出：沒有括號註解、沒有中文、沒有 G28、沒有 A 軸；行號 N100 起每行 +10，超過 9990 從 100 重來
+"""
+import math
+from geom import (dist, ang, sweep, seg_start, seg_end, seg_len, poly, area, inside, bbox, transform, normalize_circle,
+                  classify, orient_material_right, offset_left, is_closed, rotate_start, _seg_x)
+
+DEFAULTS = {
+    'overcut': 0.1, 'clear_z': 8.0, 'end_z': 25.0, 'feed_plane': 2.0, 'air_feed': 1200.0, 'air_gap': 0.2,
+    'rapid': 5000.0, 'margin': 3.0, 'spacing': 3.0, 'stepover': 0.5, 'allow_rotate': True,
+}
+
+
+# ------------------------------------------------------------------ 數字格式（跟 Mastercam 一樣：8.  .855  -1.05）
+def fnum(v):
+    v = round(float(v), 3)
+    if abs(v) < 0.0005: return '0.'
+    s = ('%.3f' % v).rstrip('0')
+    if s.startswith('0.') and len(s) > 2: s = s[1:]
+    elif s.startswith('-0.') and len(s) > 3: s = '-' + s[2:]
+    return s
+
+
+# ------------------------------------------------------------------ 分層
+def layers(depth, max_step):
+    if depth <= 0: return []
+    n = max(1, math.ceil(depth / max_step - 1e-9))
+    return [round(depth * (i + 1) / n, 4) for i in range(n)]
+
+
+def suggest_step(depth, max_step, feed):
+    """再加一點點就能少一刀 → 給建議（不自動改）."""
+    n = max(1, math.ceil(depth / max_step - 1e-9))
+    if n <= 1: return None
+    s2 = depth / (n - 1)
+    if s2 - max_step <= max(0.15, max_step * 0.25) + 1e-9:
+        return {'now_layers': n, 'now_each': round(depth / n, 3), 'new_step': round(s2, 3), 'new_layers': n - 1,
+                'saving_pct': round(100 * (1 - (n - 1) / n)), 'feed_hint': round(feed * 0.85 / 50) * 50}
+    return None
+
+
+# ------------------------------------------------------------------ 零件準備（補正後的刀路）
+def prepare_part(part, tool_dia):
+    """回傳 {'contour': [(loop, is_hole)], 'pockets': [{'depth', 'loops': [(loop, is_island)]}], 'warnings', 'bbox'}."""
+    r = tool_dia / 2.0
+    warns = list(part.get('warnings') or [])
+    thr = [normalize_circle(lp) for lp in part['through']]
+    contour = []
+    for lp, lvl in classify(thr):
+        hole = lvl % 2 == 1
+        lp = orient_material_right(lp, hole)
+        off, w = offset_left(lp, r)
+        for x in w: warns.append(('孔：' if hole else '外框：') + x)
+        if off: contour.append((rotate_start(off), hole))
+    contour.sort(key=lambda t: (not t[1],))                         # 孔先、外框最後
+    holes = [c for c in contour if c[1]]; outers = [c for c in contour if not c[1]]
+    holes = _nn_order(holes)
+    pockets = []
+    for pk in sorted(part.get('pockets') or [], key=lambda p: p['depth']):
+        loops = [normalize_circle(lp) for lp in pk['loops']]
+        items = []
+        for lp, lvl in classify(loops):
+            island = lvl % 2 == 1
+            lp = orient_material_right(lp, not island)              # 口袋外圈＝像孔（逆時針），島＝像外框（順時針）
+            off, w = offset_left(lp, r)
+            for x in w: warns.append(f'口袋 {pk["depth"]}：' + x)
+            if off: items.append((rotate_start(off), island))
+            elif not island: warns.append(f'口袋 {pk["depth"]}：太小，刀下不去（略過）')
+        if any(not isl for _, isl in items):
+            pockets.append({'depth': pk['depth'], 'loops': items})
+    return {'contour': holes + outers, 'pockets': pockets, 'warnings': warns, 'bbox': part['bbox']}
+
+
+def _nn_order(items):
+    if len(items) < 3: return items
+    left = list(items); out = [left.pop(0)]
+    while left:
+        p = seg_start(out[-1][0][0])
+        k = min(range(len(left)), key=lambda i: dist(p, seg_start(left[i][0][0])))
+        out.append(left.pop(k))
+    return out
+
+
+# ------------------------------------------------------------------ 排版
+def nest(parts, sheet, st):
+    """parts: [{'id', 'w', 'h', 'qty'}]；sheet: {'L', 'W'}。回傳 [ {'placements': [(id, x, y, rot)], 'used': 面積} ] 和 沒排進去的數量."""
+    M, S = st['margin'], st['spacing']
+    UW, UH = sheet['L'] - 2 * M + S, sheet['W'] - 2 * M + S
+    rot_ok = st.get('allow_rotate', True)
+    total = sum(p['qty'] for p in parts)
+    if total == 0: return [], 0
+    if len(parts) == 1:
+        p = parts[0]; best = None
+        for rot in ((False, True) if rot_ok else (False,)):
+            w, h = (p['h'], p['w']) if rot else (p['w'], p['h'])
+            cols = int((UW + 1e-6) // (w + S)); rows = int((UH + 1e-6) // (h + S))
+            if cols * rows > (best[0] if best else 0): best = (cols * rows, rot, cols, rows, w, h)
+        if not best: return [], total
+        n, rot, cols, rows, w, h = best
+        sheets = []; left = p['qty']
+        while left > 0:
+            pl = []
+            for j in range(rows):
+                for i in range(cols):
+                    if len(pl) >= left: break
+                    pl.append((p['id'], M + i * (w + S), M + j * (h + S), rot))
+            sheets.append({'placements': pl, 'grid': (cols, rows)}); left -= len(pl)
+        return sheets, 0
+    items = []
+    for p in parts: items += [p] * p['qty']
+    items.sort(key=lambda p: -max(p['w'], p['h']) * 1000 - p['w'] * p['h'])
+    sheets = []; left = items; unfit = 0
+    while left:
+        free = [(0.0, 0.0, UW, UH)]; pl = []; rest = []
+        for p in left:
+            best = None
+            for rot in ((False, True) if rot_ok else (False,)):
+                w, h = (p['h'], p['w']) if rot else (p['w'], p['h'])
+                w += S; h += S
+                for fx, fy, fw, fh in free:
+                    if w <= fw + 1e-6 and h <= fh + 1e-6:
+                        sc = (fy + h, fx, min(fw - w, fh - h))      # 先低、再左（從左下角排起）
+                        if best is None or sc < best[0]: best = (sc, fx, fy, w, h, rot)
+            if best is None: rest.append(p); continue
+            _, x, y, w, h, rot = best
+            pl.append((p['id'], M + x, M + y, rot))
+            free = _split_free(free, (x, y, w, h))
+        if not pl:
+            unfit = len(rest); break
+        pl.sort(key=lambda t: (round(t[2], 1), t[1]))
+        sheets.append({'placements': pl}); left = rest
+    return sheets, unfit
+
+
+def _split_free(free, r):
+    x, y, w, h = r; out = []
+    for fx, fy, fw, fh in free:
+        if x >= fx + fw - 1e-9 or x + w <= fx + 1e-9 or y >= fy + fh - 1e-9 or y + h <= fy + 1e-9:
+            out.append((fx, fy, fw, fh)); continue
+        if x > fx: out.append((fx, fy, x - fx, fh))
+        if x + w < fx + fw: out.append((x + w, fy, fx + fw - x - w, fh))
+        if y > fy: out.append((fx, fy, fw, y - fy))
+        if y + h < fy + fh: out.append((fx, y + h, fw, fy + fh - y - h))
+    out = [f for f in out if f[2] > 1e-6 and f[3] > 1e-6]
+    res = []
+    for i, a in enumerate(out):
+        if any(j != i and a[0] >= b[0] - 1e-9 and a[1] >= b[1] - 1e-9 and a[0] + a[2] <= b[0] + b[2] + 1e-9 and a[1] + a[3] <= b[1] + b[3] + 1e-9
+               and (a != b or j < i) for j, b in enumerate(out)):
+            continue
+        res.append(a)
+    return res
+
+
+def place_loops(prep, x, y, rot):
+    """把零件的刀路搬到板子上（bbox 左下角對齊 (x, y)）."""
+    bx0, by0, bx1, by1 = prep['bbox']
+    def T(lp):
+        if rot:
+            # 逆時針轉 90°：(x, y) → (-y, x)；轉完的 bbox 左下＝(-by1, bx0)
+            return transform(lp, x - (-by1), y - bx0, True)
+        return transform(lp, x - bx0, y - by0, False)
+    out = {'contour': [(T(lp), h) for lp, h in prep['contour']],
+           'pockets': [{'depth': pk['depth'], 'loops': [(T(lp), i) for lp, i in pk['loops']]} for pk in prep['pockets']]}
+    return out
+
+
+# ------------------------------------------------------------------ 口袋：來回掃＋最後沿邊一圈
+def pocket_raster(loops, step):
+    pls = [poly(lp, deg=3) for lp, _ in loops]
+    ys = [p[1] for pl in pls for p in pl]
+    if not ys: return []
+    y0, y1 = min(ys), max(ys)
+    n = max(1, int(math.ceil((y1 - y0) / step)))
+    rows = []
+    for k in range(n + 1):
+        y = y0 + (y1 - y0) * k / n if n else y0
+        y = min(max(y, y0 + 0.01), y1 - 0.01)
+        xs = []
+        for pl in pls:
+            m = len(pl)
+            for i in range(m):
+                (xa, ya), (xb, yb) = pl[i], pl[(i + 1) % m]
+                if (ya > y) != (yb > y): xs.append(xa + (y - ya) * (xb - xa) / (yb - ya))
+        xs.sort()
+        segs = [(xs[i] + 0.01, xs[i + 1] - 0.01) for i in range(0, len(xs) - 1, 2) if xs[i + 1] - xs[i] > 0.03]
+        rows.append((y, segs))
+    out = []; flip = False
+    for y, segs in rows:
+        ss = segs[::-1] if flip else segs
+        for a, b in ss: out.append(((b, y), (a, y)) if flip else ((a, y), (b, y)))
+        flip = not flip
+    return out, pls
+
+
+def _link_ok(p, q, pls):
+    for pl in pls:
+        m = len(pl)
+        for i in range(m):
+            if _seg_x(p, q, pl[i], pl[(i + 1) % m]): return False
+    return True
+
+
+# ------------------------------------------------------------------ NC 產生
+class NCWriter:
+    def __init__(self, tool, mat, st):
+        self.tool, self.mat, self.st = tool, mat, st
+        self.lines = []; self.n = 100
+        self.x = self.y = None; self.z = None; self.g = None; self.f = None
+        self.cut_len = 0.0; self.plunge_len = 0.0; self.air_len = 0.0; self.rapid_len = 0.0
+        self.loops_done = []; self.raster_plunges = 0
+
+    def emit(self, s):
+        self.lines.append(f'N{self.n} {s}'); self.n += 10
+        if self.n > 9990: self.n = 100
+
+    def _mv(self, g, x=None, y=None, z=None, f=None, extra=''):
+        w = []
+        if g != self.g: w.append(g); self.g = g
+        if x is not None and (self.x is None or abs(x - self.x) > 5e-4): w.append('X' + fnum(x))
+        if y is not None and (self.y is None or abs(y - self.y) > 5e-4): w.append('Y' + fnum(y))
+        if z is not None and (self.z is None or abs(z - self.z) > 5e-4): w.append('Z' + fnum(z))
+        if extra: w.append(extra)
+        if f is not None and g != 'G0' and f != self.f: w.append('F' + fnum(f)); self.f = f
+        if not [t for t in w if t[0] in 'XYZIJ']: return
+        # 長度統計
+        nx = self.x if x is None else x; ny = self.y if y is None else y; nz = self.z if z is None else z
+        if self.x is not None and self.z is not None:
+            L = math.sqrt((nx - self.x) ** 2 + (ny - self.y) ** 2 + (nz - self.z) ** 2)
+            if g == 'G0': self.rapid_len += L
+            elif self._kind == 'air': self.air_len += L
+            elif self._kind == 'plunge': self.plunge_len += L
+            elif g == 'G1': self.cut_len += L
+        self.x, self.y, self.z = nx, ny, nz
+        self.emit(' '.join(w))
+
+    _kind = 'cut'
+
+    def header(self, x, y):
+        t = self.tool
+        self.lines += ['%', 'O0000']
+        self.emit('G21'); self.emit('G0 G17 G40 G49 G80 G90'); self.emit(f'T{t["no"]} M6')
+        self.emit(f'G0 G90 G54 X{fnum(x)} Y{fnum(y)} S{int(self.mat["rpm"])} M3'); self.g = 'G0'; self.x, self.y = x, y
+        self.emit(f'G43 H{t["no"]} Z{fnum(self.st["clear_z"])}'); self.z = self.st['clear_z']
+
+    def footer(self):
+        self._kind = 'cut'
+        self._mv('G0', z=self.st['end_z'])
+        self.emit('M5'); self.emit('M30'); self.lines.append('%')
+
+    def go_to(self, p, prev_depth, depth):
+        """移到下一圈的起點並下刀：G0 XY → Z 進給平面 → 空中 F1200 到上一層＋0.2 → 下刀速率到這一層."""
+        st = self.st
+        if self.z is None or self.z < st['clear_z'] - 1e-6:
+            self._kind = 'cut'; self._mv('G0', z=st['clear_z'])
+        self._kind = 'cut'
+        if self.x is None or dist((self.x, self.y), p) > 5e-4:
+            self._mv('G0', x=p[0], y=p[1])
+        self._mv('G0', z=st['feed_plane'])
+        clr = round(-prev_depth + st['air_gap'], 4)
+        if self.z > clr + 1e-3:
+            self._kind = 'air'; self._mv('G1', z=clr, f=st['air_feed'])
+        self._kind = 'plunge'; self._mv('G1', z=-depth, f=self.mat['plunge'])
+        self._kind = 'cut'
+
+    def retract(self):
+        self._kind = 'cut'; self._mv('G0', z=self.st['clear_z'])
+
+    def cut_loop(self, loop):
+        f = self.mat['feed']; start = (self.x, self.y)
+        for s in loop:
+            if s[0] == 'L':
+                self._mv('G1', x=s[2][0], y=s[2][1], f=f)
+            else:
+                for (p1, c, ccw) in _split_arc(s):
+                    g = 'G3' if ccw else 'G2'
+                    i, j = c[0] - self.x, c[1] - self.y
+                    w = []
+                    if g != self.g: w.append(g); self.g = g
+                    w.append('X' + fnum(p1[0])); w.append('Y' + fnum(p1[1]))
+                    w.append('I' + fnum(i)); w.append('J' + fnum(j))
+                    if f != self.f: w.append('F' + fnum(f)); self.f = f
+                    r = math.hypot(i, j)
+                    a0 = math.atan2(-j, -i); sw = sweep(a0, math.atan2(p1[1] - c[1], p1[0] - c[0]), ccw)
+                    self.cut_len += abs(sw) * r
+                    self.x, self.y = p1
+                    self.emit(' '.join(w))
+        closed = dist((self.x, self.y), start) < 2e-3
+        self.loops_done.append(closed)
+        return closed
+
+    def cut_open(self, pts):
+        f = self.mat['feed']
+        for p in pts[1:]: self._mv('G1', x=p[0], y=p[1], f=f)
+
+    def cut_lines(self, pts_pairs, depth, prev_depth, pls):
+        """口袋來回掃：能直接連就在底下連（不出界），不行就抬刀換位置."""
+        f = self.mat['feed']; first = True
+        for a, b in pts_pairs:
+            if first or not _link_ok((self.x, self.y), a, pls):
+                if not first: self.retract()
+                self.go_to(a, prev_depth, depth); first = False; self.raster_plunges += 1
+            else:
+                self._mv('G1', x=a[0], y=a[1], f=f)
+            self._mv('G1', x=b[0], y=b[1], f=f)
+
+
+def _split_arc(s):
+    """圓弧／全圓切在象限上（跟 Mastercam 一樣，全圓＝4 段）。回傳 [(終點, 圓心, ccw)]."""
+    if s[0] == 'C':
+        c, r, ccw, st = s[1], s[2], s[3], s[4]
+        a0 = ang(c, st); sw = 2 * math.pi if ccw else -2 * math.pi
+    else:
+        p0, p1, c, ccw = s[1], s[2], s[3], s[4]
+        r = dist(p0, c); a0 = ang(c, p0); sw = sweep(a0, ang(c, p1), ccw)
+    cuts = []
+    q = math.pi / 2
+    if ccw:
+        k = math.floor(a0 / q + 1e-9) + 1
+        t = k * q
+        while t < a0 + sw - 1e-6: cuts.append(t); t += q
+    else:
+        k = math.ceil(a0 / q - 1e-9) - 1
+        t = k * q
+        while t > a0 + sw + 1e-6: cuts.append(t); t -= q
+    cuts.append(a0 + sw)
+    out = []
+    for t in cuts:
+        p = (round(c[0] + r * math.cos(t), 6), round(c[1] + r * math.sin(t), 6))
+        out.append((p, c, ccw))
+    if s[0] == 'A': out[-1] = (s[2], c, ccw)
+    else: out[-1] = (s[4], c, ccw)
+    return out
+
+
+def make_nc(placed, thickness, tool, mat, st, trim=None):
+    """placed: [{'contour', 'pockets'}]（已經搬到板子上）。回傳 (NC 文字, 統計)."""
+    w = NCWriter(tool, mat, st)
+    depth_thr = round(thickness + st['overcut'], 4)
+    step = mat['step']; stepover = tool['dia'] * st.get('stepover', 0.5)
+    steps = {}           # (類型, 深度) → 統計
+    expected = 0
+    def stat(kind, depth, lays, t0):
+        k = (kind, round(depth, 3))
+        d = steps.setdefault(k, {'kind': kind, 'depth': round(depth, 3), 'layers': len(lays), 'each': round(depth / max(1, len(lays)), 3), 'time': 0.0, 'count': 0})
+        d['time'] += w_time() - t0; d['count'] += 1
+    def w_time():
+        return (w.cut_len / mat['feed'] + w.plunge_len / mat['plunge'] + w.air_len / st['air_feed'] + w.rapid_len / st['rapid']) * 60
+    started = False
+    for pi, part in enumerate(placed):
+        # 口袋（淺 → 深）
+        for pk in part['pockets']:
+            t0 = w_time(); lays = layers(pk['depth'], step)
+            outer = [lp for lp, isl in pk['loops'] if not isl]
+            if not outer: continue
+            rast, pls = pocket_raster(pk['loops'], stepover)
+            prev = 0.0
+            for d in lays:
+                if rast:
+                    if not started: w.header(*rast[0][0]); started = True
+                    w.cut_lines(rast, d, prev, pls); w.retract()
+                for lp, isl in pk['loops']:
+                    p = seg_start(lp[0])
+                    if not started: w.header(*p); started = True
+                    w.go_to(p, prev, d); w.cut_loop(lp); w.retract(); expected += 1
+                prev = d
+            stat('pocket', pk['depth'], lays, t0)
+        # 外形：每一層 → 孔 → 外框
+        t0 = w_time(); lays = layers(depth_thr, step); prev = 0.0
+        for d in lays:
+            for lp, hole in part['contour']:
+                p = seg_start(lp[0])
+                if not started: w.header(*p); started = True
+                w.go_to(p, prev, d); w.cut_loop(lp); w.retract(); expected += 1
+            prev = d
+        stat('contour', depth_thr, lays, t0)
+    if trim and trim.get('path') and len(trim['path']) >= 2:
+        # 裁板：每層來回走（頭尾都在板子外面下刀）
+        t0 = w_time(); lays = layers(depth_thr, step); prev = 0.0; P = list(trim['path'])
+        for d in lays:
+            if not started: w.header(*P[0]); started = True
+            w.go_to(P[0], prev, d); w.cut_open(P); prev = d; P = P[::-1]
+        w.retract()
+        stat('trim', depth_thr, lays, t0)
+    if started: w.footer()
+    text = '\r\n'.join(w.lines) + '\r\n'
+    ok_loops = sum(1 for c in w.loops_done if c)
+    problems = []
+    if ok_loops != expected or len(w.loops_done) != expected:
+        problems.append(f'有 {expected - ok_loops} 圈沒有回到起點')
+    problems += check_nc(text, w.raster_plunges + (len(layers(depth_thr, step)) if trim and trim.get('path') else 0))
+    tot = w_time()
+    return text, {'time_s': round(tot), 'cut_len': round(w.cut_len), 'rapid_len': round(w.rapid_len), 'air_len': round(w.air_len),
+                  'plunge_len': round(w.plunge_len), 'loops': expected, 'problems': problems,
+                  'steps': sorted(steps.values(), key=lambda s: ({'pocket': 0, 'contour': 1, 'trim': 2}[s['kind']], s['depth'])), 'depth': depth_thr}
+
+
+def check_nc(text, open_ok=0):
+    """輸出後自己再讀一次：每段圓弧的起點、終點到圓心一樣遠；每一圈下刀後回到下刀點；結尾 Z25 M5 M30；沒有中文、括號、G28."""
+    import re
+    probs = []
+    x = y = None; mode = None; seg = None; bad_arc = 0; open_loops = 0
+    for l in text.splitlines():
+        if re.search(r'[^\x20-\x7e]', l): probs.append('有非英數字元'); break
+        if '(' in l or 'G28' in l: probs.append('有括號註解或 G28'); break
+        wds = dict((k, float(v)) for k, v in re.findall(r'([XYZIJ])(-?[\d.]+)', l))
+        for g in re.findall(r'\bG(\d+)', l):
+            if g in ('0', '1', '2', '3'): mode = g
+        nx, ny = wds.get('X', x), wds.get('Y', y)
+        if mode in ('2', '3') and ('I' in wds or 'J' in wds):
+            cx, cy = x + wds.get('I', 0), y + wds.get('J', 0)
+            if abs(math.hypot(x - cx, y - cy) - math.hypot(nx - cx, ny - cy)) > 0.005: bad_arc += 1
+        if 'Z' in wds and wds['Z'] < 0 and mode == '1' and 'X' not in wds and 'Y' not in wds and seg is None: seg = (nx, ny)
+        if seg and mode == '0' and 'Z' in wds:
+            if abs(x - seg[0]) > 0.002 or abs(y - seg[1]) > 0.002: open_loops += 1
+            seg = None
+        x, y = nx, ny
+    if bad_arc: probs.append(f'{bad_arc} 段圓弧算錯')
+    if open_loops > open_ok: probs.append(f'{open_loops} 圈沒有回到起點（會切不完整）')
+    tail = [l for l in text.splitlines() if l.strip() and l.strip() != '%'][-3:]
+    if not (len(tail) == 3 and 'M5' in tail[1] and 'M30' in tail[2]): probs.append('結尾不是 M5／M30')
+    return probs
+
+
+# ------------------------------------------------------------------ ✂ 裁板外框：把用掉的那塊沿 X／Y 直線切下來，剩下的板子保持方正
+def _fps(rects, g):
+    return [(x0 - g, y0 - g, x1 + g, y1 + g) for x0, y0, x1, y1 in rects]
+
+
+def trim_auto(rects, L, W, g):
+    """rects：零件外框（板子座標）。g：刀路中心離零件多遠。回傳 {'path', 'bends', 'kind', 'left'（剩下最大的方料 [長, 寬]）} 或 None.
+    候選：直切一刀（X 或 Y）、切一個角（1 彎）、階梯（2 彎，兩個方向）。
+    挑「剩下最大的那塊方料」最大的；一樣大就挑彎比較少的、再挑切比較短的（犧牲一點邊角料沒關係）."""
+    if not rects: return None
+    E = _fps(rects, g); e = 2.0
+    X = max(r[2] for r in E); Y = max(r[3] for r in E)
+    C = []           # (名稱, 路徑, 彎數, 剩下的方料 (長, 寬))
+    def best(*rs):
+        rs = [(max(0.0, a), max(0.0, b)) for a, b in rs]
+        return max(rs, key=lambda t: t[0] * t[1])
+    if X < L - 0.5: C.append(('直切（X）', [(X, -e), (X, W + e)], 0, best((L - X, W))))
+    if Y < W - 0.5: C.append(('直切（Y）', [(L + e, Y), (-e, Y)], 0, best((L, W - Y))))
+    if X < L - 0.5 and Y < W - 0.5: C.append(('切一個角', [(X, -e), (X, Y), (-e, Y)], 1, best((L - X, W), (L, W - Y))))
+    for Ys in sorted({r[3] for r in E}):
+        lo = [r for r in E if r[3] <= Ys + 1e-9]; hi = [r for r in E if r[3] > Ys + 1e-9]
+        if not lo or not hi: continue
+        X2 = max(r[2] for r in lo); X1 = max(r[2] for r in hi)
+        if X1 < X2 - 0.5 and X2 < L - 0.5 and Ys < W - 0.5:
+            C.append(('階梯', [(X1, W + e), (X1, Ys), (X2, Ys), (X2, -e)], 2, best((L - X1, W - Ys), (L - X2, W))))
+    for Xs in sorted({r[2] for r in E}):
+        lo = [r for r in E if r[2] <= Xs + 1e-9]; hi = [r for r in E if r[2] > Xs + 1e-9]
+        if not lo or not hi: continue
+        Y2 = max(r[3] for r in lo); Y1 = max(r[3] for r in hi)
+        if Y1 < Y2 - 0.5 and Y2 < W - 0.5 and Xs < L - 0.5:
+            C.append(('階梯', [(L + e, Y1), (Xs, Y1), (Xs, Y2), (-e, Y2)], 2, best((L, W - Y2), (L - Xs, W - Y1))))
+    C = [c for c in C if min(c[3]) >= 5]                     # 剩不到 5 mm 寬的不算料，不用切
+    if not C: return None
+    def plen(P): return sum(math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]) for i in range(1, len(P)))
+    top = max(c[3][0] * c[3][1] for c in C)
+    ok = [c for c in C if c[3][0] * c[3][1] >= top * 0.97]   # 差不到 3% 當作一樣大
+    c = min(ok, key=lambda c: (c[2], plen(c[1])))
+    return {'kind': c[0], 'path': [(round(x, 3), round(y, 3)) for x, y in c[1]], 'bends': c[2],
+            'left': [round(c[3][0], 1), round(c[3][1], 1)]}
+
+
+def trim_snap(path, rects, L, W, g):
+    """手畫的折線（只有水平、垂直）→ 每一段往最近的零件靠，停在離零件 g 的地方；頭尾延伸到板外."""
+    E = _fps(rects, g); e = 2.0
+    P = [list(p) for p in path]
+    if len(P) < 2: return None
+    # 先把每段變成真的水平／垂直
+    for i in range(1, len(P)):
+        a, b = P[i - 1], P[i]
+        if abs(b[0] - a[0]) >= abs(b[1] - a[1]): b[1] = a[1]
+        else: b[0] = a[0]
+    for _ in range(3):
+        for i in range(1, len(P)):
+            a, b = P[i - 1], P[i]
+            vert = abs(a[0] - b[0]) < 1e-9
+            if vert:
+                lo, hi = sorted((a[1], b[1])); c = a[0]
+                iv = sorted((r[0], r[2]) for r in E if r[1] < hi and r[3] > lo)
+            else:
+                lo, hi = sorted((a[0], b[0])); c = a[1]
+                iv = sorted((r[1], r[3]) for r in E if r[0] < hi and r[2] > lo)
+            # 合併區間
+            M = []
+            for s, t in iv:
+                if M and s <= M[-1][1]: M[-1][1] = max(M[-1][1], t)
+                else: M.append([s, t])
+            if not M: continue
+            cand = [v for s, t in M for v in (s, t)]
+            inside_iv = next(((s, t) for s, t in M if s < c < t), None)
+            if inside_iv: nc = min(inside_iv, key=lambda v: abs(v - c))
+            else: nc = min(cand, key=lambda v: abs(v - c))
+            if vert: a[0] = b[0] = nc
+            else: a[1] = b[1] = nc
+    # 頭尾拉到板外
+    def ext(p, q):
+        if abs(p[0] - q[0]) < 1e-9:        # 垂直段
+            p[1] = -e if p[1] < q[1] else W + e
+        else:
+            p[0] = -e if p[0] < q[0] else L + e
+    ext(P[0], P[1]); ext(P[-1], P[-2])
+    # 檢查：每段都不碰到零件
+    bad = 0
+    for i in range(1, len(P)):
+        a, b = P[i - 1], P[i]
+        x0, x1 = sorted((a[0], b[0])); y0, y1 = sorted((a[1], b[1]))
+        for r in E:
+            if x0 < r[2] - 1e-6 and x1 > r[0] + 1e-6 and y0 < r[3] - 1e-6 and y1 > r[1] + 1e-6: bad += 1; break
+    return {'kind': '手畫', 'path': [(round(x, 3), round(y, 3)) for x, y in P], 'bends': len(P) - 2, 'hits': bad}
