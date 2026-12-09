@@ -29,7 +29,7 @@ jobs:
       - name: 自我測試
         run: python build/selftest.py app tests
       - name: 打包 EXE
-        run: python -m PyInstaller --noconfirm --clean --onedir --windowed --name PlateCut --icon PlateCut.ico --paths build --distpath dist --workpath work --specpath work --hidden-import _deps build/launcher.py
+        run: python -m PyInstaller --noconfirm --clean --onedir --windowed --name PlateCut --icon "${{ github.workspace }}\PlateCut.ico" --paths "${{ github.workspace }}\build" --distpath dist --workpath work --specpath work --hidden-import _deps build/launcher.py
       - name: 做 Release 檔案
         run: python tools/make_release.py --dist dist/PlateCut --out out
       - name: 發到 Releases
