@@ -89,7 +89,13 @@ try:
     check('上傳 STEP', j.get('ok') and len(j['parts']) == 1)
     body = json.dumps({'parts': [{'id': j['parts'][0]['id'], 'qty': 10}], 'sheet': {'L': 300, 'W': 80, 'T': 2}, 'tool': 'T223', 'mat': '電木', 'spacing': 3, 'margin': 3, 'trim': {'mode': 'auto'}}).encode()
     rr = call('/api/run', body, {'Content-Type': 'application/json'})
-    check('算刀路＋存 NC', rr.get('ok') and (root / 'NC輸出' / rr['result']['sheets'][0]['file']).exists())
+    nm = rr['result']['sheets'][0]['file'] if rr.get('ok') else 'x'
+    check('算刀路：先不存檔', rr.get('ok') and not (root / 'NC輸出' / nm).exists())
+    import base64
+    sv = call('/api/save', json.dumps({'ref': rr['id'] + '/0', 'jpg': 'data:image/jpeg;base64,' + base64.b64encode(b'\xff\xd8\xff\xd9').decode()}).encode(), {'Content-Type': 'application/json'})
+    check('💾 存檔：NC＋同檔名 JPG', sv.get('ok') and (root / 'NC輸出' / sv['saved']).exists() and (root / 'NC輸出' / sv['saved']).with_suffix('.jpg').exists(), sv)
+    sv2 = call('/api/save', json.dumps({'ref': rr['id'] + '/0'}).encode(), {'Content-Type': 'application/json'})
+    check('再按存檔不會多一個', sv2.get('saved') == sv.get('saved') and len(list((root / 'NC輸出').glob('*.NC'))) == 1)
     j = call('/api/step', dxr, {'X-Filename': 'TEST_REGIONS.dxf'})
     ok = j.get('ok') and j.get('dxf') and len(j['parts']) == 2
     if ok:

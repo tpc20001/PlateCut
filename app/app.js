@@ -186,8 +186,8 @@ function drawRes() {
       <table class="t"><tr><th>步驟</th><th>類型</th><th class="r">深度</th><th class="r">每次下刀</th><th class="r">次數</th><th class="r">時間</th></tr>
       ${s.stats.steps.map((t, i) => `<tr><td>${i + 1}</td><td>${{ pocket: '挖槽', contour: '外形', trim: '✂ 裁板' }[t.kind]}${t.count > 1 ? ` ×${t.count}` : ''}</td><td class="n">-${t.depth}</td><td class="n">${t.each}</td><td class="n">${t.layers}</td><td class="n">${fmtT(t.time)}</td></tr>`).join('')}
       <tr><td colspan="5"><b>合計</b>　<span class="mut">刀路範圍 X ${s.range[0]}～${s.range[2]}、Y ${s.range[1]}～${s.range[3]}</span></td><td class="n"><b>${fmtT(s.stats.time_s)}</b></td></tr></table>
-      <div class="row" style="margin-top:10px"><span>📄 <b>${esc(s.file)}</b> <span class="mut">${s.nc_lines} 行</span></span></div>
-      ${fileBtns('out', s.file)}</div>`;
+      <div class="row" style="margin-top:10px"><span>📄 <b data-saved="${s.index - 1}">${esc(s.saved || s.file)}</b> <span class="mut">${s.nc_lines} 行</span> <span class="pill ${s.saved ? 'ok' : ''}" data-savst="${s.index - 1}">${s.saved ? '✅ 已存檔＋JPG' : '未存檔'}</span></span></div>
+      ${fileBtns('mem', `${j.id}/${s.index - 1}`)}</div>`;
   }
   box.innerHTML = h;
   if ($('#sugGo')) $('#sugGo').onclick = () => { const m = $('#m_step'); m.value = r.suggest.new_step; $('#m_feed').value = r.suggest.feed_hint; S.form.ov = { key: `${S.form.tool}|${S.form.mat}`, v: readMat() }; runJob() };
@@ -216,16 +216,59 @@ function sheetSvg(s, sh) {
   return `<svg data-sheet="${s.index}" viewBox="${-pad} ${-W - pad} ${L + 2 * pad} ${W + 2 * pad}" style="${S.drawing === String(s.index) ? 'outline:2px solid #f0ad4e;cursor:crosshair' : ''}">${g}</svg>`;
 }
 
+/* ------------------------------------------------------------ 💾 存檔（NC＋同檔名 JPG 排版圖） */
+async function sheetJpg(idx) {
+  const s = S.res && S.res.result.sheets[idx], svg = document.querySelector(`svg[data-sheet="${idx + 1}"]`); if (!s || !svg) return '';
+  try {
+    const r = S.res, m = r.mat || {}, sh = r.sheet;
+    // 範圍：L 形（或直切）裁板線切下來的那塊 X × Y；沒有裁板就用刀路範圍；Z＝板厚
+    let X = s.range ? s.range[2] : sh.L, Y = s.range ? s.range[3] : sh.W;
+    if (s.trim && s.trim.path) { const px = s.trim.path.map(p => p[0]).filter(v => v > 0 && v < sh.L), py = s.trim.path.map(p => p[1]).filter(v => v > 0 && v < sh.W); X = px.length ? Math.max(...px) : sh.L; Y = py.length ? Math.max(...py) : sh.W }
+    const vb = svg.viewBox.baseVal, Wd = 1600, Hd = Math.round(Wd * vb.height / vb.width), top = 64, rowH = 44;
+    const rows = [['檔名', s.saved || s.file, '', ''], ['X（長）', `${X.toFixed(2)} mm`, '板材', `${sh.L} × ${sh.W} × ${sh.T}`], ['Y（寬）', `${Y.toFixed(2)} mm`, '數量', `${s.count} 個`],
+      ['Z（厚 T）', `${(+sh.T).toFixed(2)} mm`, '刀具／材料', `${r.tool.id} Ø${r.tool.dia}　${r.mat_name}`], ['裁板', s.trim ? s.trim.kind : '不裁', '轉速／進給／下刀', `S${m.rpm}　F${m.feed}　F${m.plunge}　每層≤${m.step}`],
+      ['時間', fmtT(s.stats.time_s), '日期', new Date().toLocaleString()]];
+    const src = new XMLSerializer().serializeToString(svg).replace('<svg', `<svg xmlns="http://www.w3.org/2000/svg" width="${Wd}" height="${Hd}"`);
+    const img = new Image(); await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(src) });
+    const c = document.createElement('canvas'); c.width = Wd; c.height = top + Hd + 20 + rows.length * rowH + 20; const x = c.getContext('2d');
+    x.fillStyle = '#0e1116'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, top, Wd, Hd);
+    x.fillStyle = '#e8ecf2'; x.font = 'bold 32px system-ui,sans-serif'; x.fillText(s.saved || s.file, 20, 44);
+    // 圖上標 L 形範圍（黃色尺寸線）
+    const k = Wd / vb.width, P = (px, py) => [(px - vb.x) * k, top + (-py - vb.y) * k];
+    x.strokeStyle = '#f0ad4e'; x.fillStyle = '#f0ad4e'; x.lineWidth = 2; x.font = 'bold 24px system-ui,sans-serif';
+    const [ax, ay] = P(0, Y), [bx, by] = P(X, Y), [cx2, cy2] = P(X, 0);
+    x.beginPath(); x.moveTo(ax, ay - 14); x.lineTo(bx, by - 14); x.stroke(); x.textAlign = 'center'; x.fillText(`X ${X.toFixed(2)}`, (ax + bx) / 2, ay - 22);
+    x.beginPath(); x.moveTo(bx + 14, by); x.lineTo(cx2 + 14, cy2); x.stroke(); x.save(); x.translate(bx + 40, (by + cy2) / 2); x.rotate(-Math.PI / 2); x.fillText(`Y ${Y.toFixed(2)}`, 0, 0); x.restore(); x.textAlign = 'left';
+    // 下面的表格
+    let y0 = top + Hd + 20; const cw = [190, 360, 230, 820];
+    rows.forEach((rw, i) => { let xx = 20; x.fillStyle = i % 2 ? '#141a22' : '#19212b'; x.fillRect(20, y0 + i * rowH, Wd - 40, rowH);
+      if (i === 0) { x.fillStyle = '#8994a4'; x.font = '24px system-ui,sans-serif'; x.fillText(rw[0], 34, y0 + 30); x.fillStyle = '#ffd166'; x.font = 'bold 26px system-ui,sans-serif'; x.fillText(rw[1], 224, y0 + 30); return }
+      rw.forEach((v, j) => { x.fillStyle = j % 2 ? '#e8ecf2' : '#8994a4'; x.font = (j % 2 ? 'bold ' : '') + '24px system-ui,sans-serif'; x.fillText(v, xx + 14, y0 + i * rowH + 30); xx += cw[j] }) });
+    return c.toDataURL('image/jpeg', 0.9);
+  } catch (e) { return '' }
+}
+async function saveRes(ref) {
+  const idx = +ref.split('/')[1], s = S.res && S.res.result.sheets[idx];
+  if (s && s.saved) return s.saved;
+  const jpg = await sheetJpg(idx);
+  const r = await api('/api/save', { json: { ref, jpg } }); if (!r.ok) { toast('❌ ' + r.message, 5000); return null }
+  if (s) s.saved = r.saved;
+  const n = $(`[data-saved="${idx}"]`), st = $(`[data-savst="${idx}"]`); if (n) n.textContent = r.saved; if (st) { st.textContent = r.jpg ? '✅ 已存檔＋JPG' : '✅ 已存檔'; st.classList.add('ok') }
+  toast(`💾 已存檔：${r.saved}${r.jpg ? '（＋' + r.jpg + '）' : ''}`, 4000); return r.saved;
+}
+
 /* ------------------------------------------------------------ 檔案按鈕（模擬、下載、隨身碟、傳到…） */
 function fileBtns(box, name) {
   return `<div class="row" style="margin-top:8px" data-fb="${esc(box)}" data-fn="${esc(name)}">
-    <button class="b" data-a="sim">▶ 模擬</button><button class="b" data-a="dl">⬇ 下載</button>
+    ${box === 'mem' ? '<button class="b acc" data-a="save">💾 存檔</button>' : ''}<button class="b" data-a="sim">▶ 模擬</button><button class="b" data-a="dl">⬇ 下載</button>
     <button class="b" data-a="usb">💾 傳到隨身碟</button><button class="b" data-a="send">📤 傳到裝置…</button></div>`;
 }
 function bindFileBtns(root) {
   $$('[data-fb] button', root).forEach(b => b.onclick = async () => {
-    const w = b.closest('[data-fb]'), box = w.dataset.fb, name = w.dataset.fn, a = b.dataset.a;
+    const w = b.closest('[data-fb]'); let box = w.dataset.fb, name = w.dataset.fn; const a = b.dataset.a;
     if (a === 'sim') return simulate(box, name);
+    if (box === 'mem' && a !== 'dl') {          // 存檔／隨身碟／傳到裝置：先存進 NC輸出（＋同名 JPG）
+      const sv = await saveRes(name); if (!sv) return; if (a === 'save') return; box = 'out'; name = sv }
     if (a === 'dl') { const u = `/api/file?box=${box}&name=${encodeURIComponent(name)}`; const r = await fetch(u, { headers: { 'X-PC-Token': LS.get('tok', '') } }); const bl = await r.blob(); const l = document.createElement('a'); l.href = URL.createObjectURL(bl); l.download = name; l.click(); return }
     if (a === 'usb') { const j = await api('/api/usb', { json: { box, name } }); return toast(j.ok ? '💾 已存到 ' + j.saved : '❌ ' + j.message, 4000) }
     if (a === 'send') return sendDlg(box, name);

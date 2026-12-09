@@ -434,20 +434,28 @@ def api_run(h):
     cfg.upd('last', tool=tool['id'], mat=mat_name, spacing=st['spacing'], margin=st['margin'], allow_rotate=st['allow_rotate'], sets=sets)
     trim = d.get('trim') or {'mode': 'none'}
     r = job.run(parts, sh, tool, mat, st, sets=sets, trim=trim)
-    # 存 NC（不覆蓋）
+    # 先不存檔：NC 放在記憶體，按「💾 存檔」／傳到隨身碟／傳到裝置才寫進 NC輸出（試排版、模擬不會產生一堆檔案）
     stems = sorted({p['ascii'] for p in parts if p['qty'] > 0})
     base = stems[0] if len(stems) == 1 else 'MIX'
-    outdir = A.boxes()['out']; files = []
+    ncs = []
     for s in r['sheets']:
-        nm = f'{base}_x{s["count"]}' + (f'_S{s["index"]}' if len(r['sheets']) > 1 else '') + '.NC'
+        if len(stems) == 1: core = f'{base}_x{s["count"]}'
+        else:       # 多種零件：零件名_x數量 接起來（例：BM0101_x10_BM0102_x5）
+            cnt = {}
+            for pr in s['parts']:
+                k = ascii_stem(parts[pr['id']]['name']); cnt[k] = cnt.get(k, 0) + 1
+            items = [f'{k}_x{n}' for k, n in sorted(cnt.items())]
+            core = '_'.join(items)
+            if len(core) > 90: core = '_'.join(items[:3]) + f'_MORE{len(items) - 3}'
+        nm = core + (f'_S{s["index"]}' if len(r['sheets']) > 1 else '') + '.NC'
         if s['stats']['problems']:
             nm = nm.replace('.NC', '_CHECK.NC')
-        dst = unique_path(outdir, nm); dst.write_bytes(s['nc'].encode('ascii', 'replace'))
-        s['file'] = dst.name; files.append(dst.name)
+        s['file'] = nm; s['saved'] = None; ncs.append(s['nc'])
         s['nc_head'] = '\n'.join(s['nc'].splitlines()[:14]); s['nc_lines'] = s['nc'].count('\n')
         del s['nc']
-    rid = os.urandom(6).hex(); A.results[rid] = r
-    A.log(f'算刀路：{len(r["sheets"])} 片板，{sum(s["count"] for s in r["sheets"])} 個零件，{round(r["total_time_s"] / 60, 1)} 分鐘 → {", ".join(files)}')
+    rid = os.urandom(6).hex(); A.results[rid] = {'r': r, 'nc': ncs, 't': time.time()}
+    for k in sorted(A.results, key=lambda k: A.results[k].get('t', 0))[:-30]: A.results.pop(k, None)   # 只留最近 30 次
+    A.log(f'算刀路：{len(r["sheets"])} 片板，{sum(s["count"] for s in r["sheets"])} 個零件，{round(r["total_time_s"] / 60, 1)} 分鐘（還沒存檔）')
     return h.j({'ok': True, 'id': rid, 'result': r, 'tool': tool, 'mat': mat, 'mat_name': mat_name, 'sheet': sh})
 
 
@@ -515,12 +523,53 @@ def api_files(h):
     return h.j({'ok': True, 'boxes': out, 'usb': removable_drives()})
 
 
+class MemFile:
+    """還沒存檔的 NC（算好放在記憶體）."""
+    def __init__(self, name, text): self.name = name; self._b = text.encode('ascii', 'replace')
+    def read_bytes(self): return self._b
+    def read_text(self, enc='latin-1'): return self._b.decode(enc)
+    def is_file(self): return True
+
+
+def _mem(h, ref):
+    rid, _, i = str(ref or '').partition('/')
+    R = h.A.results.get(rid)
+    if not R: raise FileNotFoundError('這次的計算結果過期了，請再按一次「⚙ 算刀路」')
+    i = int(i or 0); return R, i
+
+
 def _box_file(h, d):
     box = d.get('box', 'out'); boxes = h.A.boxes()
+    if box == 'mem':
+        R, i = _mem(h, d.get('name'))
+        s = R['r']['sheets'][i]
+        if s.get('saved'):
+            f = boxes['out'] / s['saved']
+            if f.is_file(): return f
+        return MemFile(s['file'], R['nc'][i])
     if box not in boxes: raise ValueError('box')
     f = boxes[box] / safe_name(d.get('name'))
     if not f.is_file(): raise FileNotFoundError(f.name)
     return f
+
+
+def api_save(h):
+    """💾 存檔：NC 寫進 NC輸出（同名不覆蓋，加 -02…），旁邊放一張同檔名的 JPG（排版圖）."""
+    d = h.jbody()
+    try: R, i = _mem(h, d.get('ref'))
+    except Exception as ex: return h.j({'ok': False, 'message': str(ex)})
+    s = R['r']['sheets'][i]; out = h.A.boxes()['out']
+    if s.get('saved') and (out / s['saved']).is_file(): return h.j({'ok': True, 'saved': s['saved'], 'again': True})
+    dst = unique_path(out, s['file']); dst.write_bytes(R['nc'][i].encode('ascii', 'replace'))
+    s['saved'] = dst.name; jpg = ''
+    b64 = str(d.get('jpg') or '')
+    if b64.startswith('data:image/jpeg;base64,'):
+        import base64
+        try:
+            jp = dst.with_suffix('.jpg'); jp.write_bytes(base64.b64decode(b64.split(',', 1)[1])); jpg = jp.name
+        except Exception as ex: h.A.log(f'JPG 存檔失敗：{ex}')
+    h.A.log(f'存檔：{dst.name}' + (f'＋{jpg}' if jpg else ''))
+    return h.j({'ok': True, 'saved': dst.name, 'jpg': jpg})
 
 
 def api_file(h):
@@ -549,7 +598,11 @@ def api_usb(h):
     if not drives: return h.j({'ok': False, 'message': '沒有找到隨身碟（插好再按一次）'})
     tgt = d.get('drive') or drives[0]['path']
     if tgt not in [x['path'] for x in drives]: return h.j({'ok': False, 'message': '那個隨身碟不見了'})
-    dst = unique_path(tgt, f.name); shutil.copy2(f, dst)
+    dst = unique_path(tgt, f.name); dst.write_bytes(f.read_bytes())
+    try:
+        jp = Path(str(f)).with_suffix('.jpg') if isinstance(f, Path) else None
+        if jp and jp.is_file(): unique_path(tgt, jp.name).write_bytes(jp.read_bytes())
+    except Exception: pass
     h.A.log(f'傳到隨身碟：{dst}')
     return h.j({'ok': True, 'saved': str(dst)})
 
@@ -679,7 +732,7 @@ ROUTES = {('GET', '/api/state'): api_state, ('POST', '/api/step'): api_step, ('P
           ('GET', '/api/ts'): api_ts, ('POST', '/api/ts_login'): api_ts_login, ('POST', '/api/quit'): api_quit,
           ('POST', '/api/update'): api_update, ('GET', '/api/log'): api_log, ('POST', '/api/logout'): api_logout,
           ('GET', '/api/changelog'): api_changelog, ('GET', '/api/upd'): api_upd_status, ('POST', '/api/upd/check'): api_upd_check, ('POST', '/api/upd/install'): api_upd_install, ('POST', '/api/open'): api_open,
-          ('GET', '/api/dxf'): api_dxf_get, ('POST', '/api/dxf'): api_dxf_set}
+          ('GET', '/api/dxf'): api_dxf_get, ('POST', '/api/save'): api_save, ('POST', '/api/dxf'): api_dxf_set}
 
 
 def start(app, port):
