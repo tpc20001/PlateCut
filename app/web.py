@@ -12,7 +12,7 @@ import os, re, sys, json, time, hmac, hashlib, threading, shutil, subprocess, tr
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 
-import step2d, job, cam, icons, sim, upd
+import step2d, dxf2d, job, cam, icons, sim, upd
 
 HERE = Path(__file__).resolve().parent
 NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
@@ -170,6 +170,7 @@ class App:
         self.parts = {}            # 上傳的零件：id → dict
         self.files = {}            # 上傳的 STEP：id → (原始內容, 檔名主體, 檔名)
         self.results = {}          # 算好的：id → 結果
+        self.dxf = {}              # DXF：fid → {'R': 區域, 'status': [...], 'stem', 'name'}
         self.peers_cache = (0, [])
         self.lock = threading.Lock()
         self.quit_cb = None; self.update_cb = None
@@ -338,6 +339,7 @@ def api_step(h):
     raw = h.body(); name = urllib.parse.unquote(h.headers.get('x-filename') or 'part.step')
     if not raw: return h.j({'ok': False, 'message': '空的檔案'})
     stem = os.path.splitext(os.path.basename(name))[0]
+    if name.lower().endswith('.dxf'): return _dxf_load(h, raw, stem, name)
     try:
         parts = step2d.load_step(raw, stem)
     except Exception as ex:
@@ -350,10 +352,48 @@ def api_step(h):
     return h.j({'ok': True, 'parts': out})
 
 
+def _dxf_load(h, raw, stem, name):
+    try:
+        R = dxf2d.load(raw)
+    except Exception as ex:
+        h.A.log('DXF 讀取失敗：' + traceback.format_exc())
+        return h.j({'ok': False, 'message': f'讀不懂這個 DXF（{ex}）'})
+    st = dxf2d.default_status(R)
+    fid = os.urandom(6).hex(); h.A.dxf[fid] = {'R': R, 'status': st, 'stem': stem, 'name': name}
+    parts = dxf2d.build(R, st, stem)
+    if not parts: return h.j({'ok': False, 'message': '這個 DXF 找不到零件（區域都是空的）'})
+    h.A.log(f'讀入 DXF {name}：{len(R.faces)} 個區域、{len(parts)} 個零件')
+    return h.j({'ok': True, 'parts': [_part_view(h.A, p, fid, name) for p in parts], 'dxf': fid})
+
+
+def api_dxf_get(h):
+    D = h.A.dxf.get(h.q.get('fid', ''))
+    if not D: return h.j({'ok': False, 'message': 'DXF 資料過期了，請重新拖一次'})
+    return h.j(dict(dxf2d.view(D['R'], D['status']), ok=True, name=D['name']))
+
+
+def api_dxf_set(h):
+    d = h.jbody(); D = h.A.dxf.get(d.get('fid', ''))
+    if not D: return h.j({'ok': False, 'message': 'DXF 資料過期了，請重新拖一次'})
+    st = list(d.get('status') or [])
+    if len(st) != len(D['R'].faces): return h.j({'ok': False, 'message': '區域數量不對'})
+    clean = []
+    for v in st:
+        if v in ('keep', 'hole'): clean.append(v); continue
+        try: x = float(v)
+        except (TypeError, ValueError): return h.j({'ok': False, 'message': f'挖槽深度看不懂：{v}'})
+        if not 0 < x < 100: return h.j({'ok': False, 'message': '挖槽深度要大於 0'})
+        clean.append(round(x, 4))
+    parts = dxf2d.build(D['R'], clean, D['stem'])
+    if not parts: return h.j({'ok': False, 'message': '全部都挖穿了，沒有零件'})
+    D['status'] = clean
+    return h.j({'ok': True, 'parts': [_part_view(h.A, p, d['fid'], D['name']) for p in parts]})
+
+
 def _part_view(A, p, fid, name, pid=None):
     pid = pid or os.urandom(6).hex(); d = p.to_json(); d['file'] = name; d['ascii'] = ascii_stem(name); d['fid'] = fid; d['solid'] = p.solid
     A.parts[pid] = d
-    return {'id': pid, 'name': d['name'], 'file': name, 'thickness': d['thickness'], 'bbox': d['bbox'], 'warnings': d['warnings'],
+    return {'id': pid, 'name': d['name'], 'file': name, 'thickness': d['thickness'], 'fid': fid, 'dxf': bool(getattr(p, 'dxf', False)), 'solid': p.solid, 'bbox': d['bbox'], 'warnings': d['warnings'],
             'ask': d['ask'], 'axes': d['axes'], 'flipped': d['flipped'], 'axis': d.get('axis', 0),
             'pockets': [pk['depth'] for pk in d['pockets']], 'holes': max(0, len(d['through']) - 1),
             'outline': [step2d.loop_poly(lp, 8) for lp in d['through']],
@@ -638,7 +678,8 @@ ROUTES = {('GET', '/api/state'): api_state, ('POST', '/api/step'): api_step, ('P
           ('POST', '/api/usb'): api_usb, ('GET', '/api/sim'): api_sim, ('POST', '/api/orient'): api_orient, ('GET', '/api/devices'): api_devices, ('POST', '/api/send'): api_send,
           ('GET', '/api/ts'): api_ts, ('POST', '/api/ts_login'): api_ts_login, ('POST', '/api/quit'): api_quit,
           ('POST', '/api/update'): api_update, ('GET', '/api/log'): api_log, ('POST', '/api/logout'): api_logout,
-          ('GET', '/api/changelog'): api_changelog, ('GET', '/api/upd'): api_upd_status, ('POST', '/api/upd/check'): api_upd_check, ('POST', '/api/upd/install'): api_upd_install, ('POST', '/api/open'): api_open}
+          ('GET', '/api/changelog'): api_changelog, ('GET', '/api/upd'): api_upd_status, ('POST', '/api/upd/check'): api_upd_check, ('POST', '/api/upd/install'): api_upd_install, ('POST', '/api/open'): api_open,
+          ('GET', '/api/dxf'): api_dxf_get, ('POST', '/api/dxf'): api_dxf_set}
 
 
 def start(app, port):

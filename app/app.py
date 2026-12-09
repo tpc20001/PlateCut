@@ -7,7 +7,7 @@
 import os, sys, json, time, threading, subprocess, shutil, traceback, socket, urllib.request
 from pathlib import Path
 
-APP_VERSION = '0.0.02'
+APP_VERSION = '0.0.03'
 APP_TITLE = 'PlateCut 板材加工'
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -50,7 +50,9 @@ def open_window(port):
         for c in cands:
             if c and os.path.isfile(c):
                 try:
-                    subprocess.Popen([c, f'--app={url}', '--window-size=1280,900'], creationflags=NO_WINDOW); return
+                    prof = ROOT / 'Data' / 'browser'   # 自己的瀏覽器設定資料夾：工作列分開一組，不會跟 PlateNest 等其他程式疊在一起
+                    prof.mkdir(parents=True, exist_ok=True)
+                    subprocess.Popen([c, f'--app={url}', '--window-size=1280,900', f'--user-data-dir={prof}', '--no-first-run', '--no-default-browser-check'], creationflags=NO_WINDOW); return
                 except Exception: pass
     import webbrowser
     webbrowser.open(url)

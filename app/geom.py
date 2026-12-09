@@ -235,19 +235,22 @@ def _valid(new, orig):
 
 
 def offset_left(loop, d):
-    """整個迴圈往左偏移 d（含轉角補圓弧、重疊修剪、太小的段拿掉）。回傳 (新迴圈, 警告列表)."""
+    """整個迴圈往左偏移 d（含轉角補圓弧、重疊修剪、太小的段拿掉）。回傳 (新迴圈, 警告列表).
+    d 可以是一個數字，或每一段各自的距離（list，負的＝往右／往外，給開放式口袋「切出去」用）."""
     warns = []
+    D = list(d) if isinstance(d, (list, tuple)) else [d] * len(loop)
+    d = max(D) if D else 0
     if len(loop) == 1 and loop[0][0] == 'C':
-        s = _off_seg(loop[0], d)
+        s = _off_seg(loop[0], D[0])
         if s is None: return [], ['孔比刀還小，刀下不去']
         return [s], warns
     orig = list(loop); dropped = 0
     for _ in range(len(orig) + 2):
-        offs = [_off_seg(s, d) for s in orig]
+        offs = [_off_seg(s, D[k]) for k, s in enumerate(orig)]
         bad = [i for i, s in enumerate(offs) if s is None]
         if bad:
             dropped += sum(1 for i in bad if orig[i][0] == 'A')
-            orig = [s for i, s in enumerate(orig) if i not in bad]
+            orig = [s for i, s in enumerate(orig) if i not in bad]; D = [x for i, x in enumerate(D) if i not in bad]
             if len(orig) < 2: return [], ['形狀比刀還窄，做不出來']
             continue
         n = len(offs); out_segs = list(offs); corners = {}; sharp_in = 0
@@ -259,7 +262,7 @@ def offset_left(loop, d):
                 out_segs[j] = _with_start(b, ea); continue
             V = seg_end(orig[i])
             cr = cross(tangent(orig[i], True), tangent(orig[j], False))
-            if cr < -1e-9 or (abs(cr) < 1e-9 and dot(tangent(orig[i], True), tangent(orig[j], False)) < 0):
+            if (cr < -1e-9 or (abs(cr) < 1e-9 and dot(tangent(orig[i], True), tangent(orig[j], False)) < 0)) and abs(D[i] - D[j]) < 1e-9 and D[i] > 0:
                 corners[i] = ('A', ea, sb, V, False)          # 右轉 → 外側補一段順時針圓弧
             else:
                 if a[0] == 'L' or b[0] == 'L' or dist(a[3], b[3]) > 1e-6: sharp_in += 1
@@ -272,7 +275,7 @@ def offset_left(loop, d):
         bad = [i for i in range(n) if not _valid(out_segs[i], offs[i])]
         if bad and len(orig) - len(bad) >= 2:
             dropped += sum(1 for i in bad if orig[i][0] == 'A')
-            orig = [s for i, s in enumerate(orig) if i not in bad]
+            orig = [s for i, s in enumerate(orig) if i not in bad]; D = [x for i, x in enumerate(D) if i not in bad]
             continue
         res = []
         for i in range(n):

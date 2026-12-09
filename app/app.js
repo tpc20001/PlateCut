@@ -52,22 +52,23 @@ function curMat() {
 function pWork() {
   const f = S.form, tools = S.cfg.tools, mats = S.cfg.materials, m = curMat();
   $('#main').innerHTML = `<h1>🛠 加工</h1>
-  <div class="card"><div class="drop" id="drop"><b>📥 把 STEP 拖進來</b>或點這裡選檔案（可以一次很多個）<input id="fi" type="file" accept=".step,.stp,.STEP,.STP" multiple hidden></div>
+  <div class="card"><div class="drop" id="drop"><b>📥 把 STEP／DXF 拖進來</b>或點這裡選檔案（可以一次很多個）<input id="fi" type="file" accept=".step,.stp,.STEP,.STP,.dxf,.DXF" multiple hidden></div>
     <div class="parts" id="parts"></div>
     <div class="row" style="margin-top:10px" id="setsRow"></div></div>
   <div class="card"><h2>📐 板材（每次都要填）</h2><div class="row">
     <label class="f">長 X（mm）<input id="sL" inputmode="decimal" value="${esc(f.L)}" placeholder="例 300"></label>
     <label class="f">寬 Y（mm）<input id="sW" inputmode="decimal" value="${esc(f.W)}" placeholder="例 80"></label>
-    <label class="f">厚（mm）<input id="sT" inputmode="decimal" value="${esc(f.T)}" placeholder="自動"></label>
+    <label class="f">厚（mm）<input id="sT" class="lk" data-lg="t" inputmode="decimal" value="${esc(f.T)}" placeholder="自動" ${f.T ? 'readonly' : ''}></label><button class="b sm lkb" data-lg="t" title="解鎖／鎖住板厚">${f.T ? '🔒' : '🔓'}</button>
     <span class="mut" style="font-size:12.5px">零點：左下角；Z0＝零件頂面</span></div></div>
   <div class="card"><h2>🔧 刀具與材料</h2><div class="row">
     <label class="f">刀具<select id="tool">${tools.map(t => `<option value="${esc(t.id)}" ${t.id === f.tool ? 'selected' : ''}>${esc(t.id)} ${esc(t.name)}（Ø${t.dia}）</option>`).join('')}</select></label>
     <label class="f">材料<select id="mat">${mats.map(x => `<option ${x === f.mat ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label></div>
     <div class="row" style="margin-top:8px">
-    <label class="f">轉速<input id="m_rpm" inputmode="numeric" value="${m.rpm}" style="width:96px"></label>
-    <label class="f">進給<input id="m_feed" inputmode="decimal" value="${m.feed}" style="width:86px"></label>
-    <label class="f">下刀<input id="m_plunge" inputmode="decimal" value="${m.plunge}" style="width:86px"></label>
-    <label class="f">每層最多<input id="m_step" inputmode="decimal" value="${m.step}" style="width:86px"></label>
+    <label class="f">轉速<input id="m_rpm" class="lk" data-lg="m" readonly inputmode="numeric" value="${m.rpm}" style="width:96px"></label>
+    <label class="f">進給<input id="m_feed" class="lk" data-lg="m" readonly inputmode="decimal" value="${m.feed}" style="width:86px"></label>
+    <label class="f">下刀<input id="m_plunge" class="lk" data-lg="m" readonly inputmode="decimal" value="${m.plunge}" style="width:86px"></label>
+    <label class="f">每層最多<input id="m_step" class="lk" data-lg="m" readonly inputmode="decimal" value="${m.step}" style="width:86px"></label>
+    <button class="b sm lkb" data-lg="m" title="解鎖／鎖住參數（也可以在欄位上按右鍵或點兩下）">🔒</button>
     <button class="b sm" id="savePre" title="存成這支刀＋這個材料的預設">💾 存成預設</button></div>
     <div class="row" style="margin-top:8px">
     <label class="f">零件間距<input id="sp" inputmode="decimal" value="${f.spacing}" style="width:80px"></label>
@@ -90,23 +91,35 @@ function pWork() {
   $('#savePre').onclick = async () => { const P = Object.assign({}, S.cfg.presets); P[`${f.tool}|${f.mat}`] = readMat(); const j = await api('/api/settings', { json: { presets: P } }); if (j.ok) { S.cfg = j.cfg; f.ov = null; toast(`💾 已存：${f.tool} × ${f.mat}`) } else toast(j.message) };
   $$('#trimSeg button').forEach(b => { b.classList.toggle('on', b.dataset.v === S.trim); b.onclick = () => { S.trim = b.dataset.v; LS.set('trim', S.trim); $$('#trimSeg button').forEach(x => x.classList.toggle('on', x === b)); if (S.res) runJob() } });
   $('#run').onclick = () => runJob();
+  // 🔒 轉速／進給／下刀／每層、板厚：預設鎖住，避免誤觸；按 🔒、右鍵或點兩下才解鎖
+  const lockSet = (g, lock) => { $$(`input.lk[data-lg="${g}"]`).forEach(i => i.readOnly = lock); $$(`.lkb[data-lg="${g}"]`).forEach(b => b.textContent = lock ? '🔒' : '🔓') };
+  $$('.lkb').forEach(b => b.onclick = () => { const g = b.dataset.lg, locked = b.textContent === '🔒'; lockSet(g, !locked); if (locked) { const i = $(`input.lk[data-lg="${g}"]`); if (i) i.focus() } });
+  $$('input.lk').forEach(i => { const un = e => { if (!i.readOnly) return; e.preventDefault(); lockSet(i.dataset.lg, false); i.focus(); i.select(); toast('🔓 已解鎖，可以修改') };
+    i.oncontextmenu = un; i.ondblclick = un; i.onclick = () => { if (i.readOnly) toast('🔒 鎖住了：按旁邊的 🔒、右鍵或點兩下解鎖', 2500) } });
   drawParts(); needMark(); if (S.res) drawRes();
 }
 function readMat() { const o = {}; for (const k of ['rpm', 'feed', 'plunge', 'step']) o[k] = num($('#m_' + k).value); return o }
-function needMark() { for (const id of ['sL', 'sW']) $('#' + id).classList.toggle('need', !(num($('#' + id).value) > 0)) }
+function needMark() {
+  for (const id of ['sL', 'sW']) $('#' + id).classList.toggle('need', !(num($('#' + id).value) > 0));
+  const tl = (S.cfg.tools || []).find(x => x.id === S.form.tool), sp = $('#sp');
+  if (sp && tl) { const bad = num(sp.value) < tl.dia; sp.classList.toggle('need', bad); sp.title = bad ? `間距不能小於刀徑 ${tl.dia}（建議 ≥ ${(tl.dia + 0.3).toFixed(2)}）` : '' }
+}
 
 async function upload(files) {
-  files = files.filter(f => /\.(step|stp)$/i.test(f.name)); if (!files.length) return toast('只收 .STEP／.STP 檔');
+  files = files.filter(f => /\.(step|stp|dxf)$/i.test(f.name)); if (!files.length) return toast('只收 .STEP／.STP／.DXF 檔'); let firstDxf = null;
   for (const file of files) {
     toast(`讀取 ${file.name}…`, 8000);
     const j = await api('/api/step', { method: 'POST', body: await file.arrayBuffer(), headers: { 'X-Filename': encodeURIComponent(file.name), 'Content-Type': 'application/octet-stream' } });
     if (!j.ok) { toast('❌ ' + j.message, 6000); continue }
     for (const p of j.parts) { p.qty = 1; S.parts.push(p) }
     toast(`✅ ${file.name}：${j.parts.length} 個零件`);
+    if (j.dxf && !firstDxf) firstDxf = j.dxf;
     if (j.parts.some(p => p.ask && p.ask.length)) setTimeout(() => view3d(j.parts.find(p => p.ask && p.ask.length)), 300);
   }
-  if (!S.form.T && S.parts.length) { S.form.T = S.parts[0].thickness; const t = $('#sT'); if (t) t.value = S.form.T }
+  const tp = S.parts.find(p => p.thickness > 0);
+  if (!S.form.T && tp) { S.form.T = tp.thickness; const t = $('#sT'); if (t) { t.value = S.form.T; t.readOnly = true; const b = $('.lkb[data-lg="t"]'); if (b) b.textContent = '🔒' } }
   drawParts();
+  if (firstDxf) setTimeout(() => dxfEdit(firstDxf), 300);
 }
 
 function outlineSvg(p, w = 84, h = 60) {
@@ -118,14 +131,15 @@ function drawParts() {
   const box = $('#parts'); if (!box) return;
   box.innerHTML = S.parts.map((p, i) => { const [x0, y0, x1, y1] = p.bbox;
     return `<div class="part">${outlineSvg(p)}<div class="info"><b>${esc(p.name)}</b>
-    <small>${(x1 - x0).toFixed(2)} × ${(y1 - y0).toFixed(2)}，厚 ${p.thickness}　孔 ${p.holes}${p.pockets.length ? '　口袋 ' + p.pockets.map(d => '-' + d).join('、') : ''}${p.flipped ? '　（已翻面）' : ''}</small>
+    <small>${(x1 - x0).toFixed(2)} × ${(y1 - y0).toFixed(2)}，厚 ${p.thickness > 0 ? p.thickness : '＝板材'}　孔 ${p.holes}${p.pockets.length ? '　口袋 ' + p.pockets.map(d => '-' + d).join('、') : ''}${p.flipped ? '　（已翻面）' : ''}</small>
     ${(p.ask || []).map(w => `<span class="pill w">❓ ${esc(w)}</span>`).join('')}${(p.warnings || []).map(w => `<span class="pill ${w.startsWith('ℹ') ? '' : 'w'}">${esc(w)}</span>`).join('')}</div>
-    <button class="b sm" data-v3="${i}" title="3D 看方向、選底面">🧊 方向</button>
+    ${p.dxf ? `<button class="b sm" data-dx="${i}" title="點區域：保留／挖穿／挖槽">🎯 選區域</button>` : `<button class="b sm" data-v3="${i}" title="3D 看方向、選底面">🧊 方向</button>`}
     <label class="f" style="align-items:center">每套<input class="q" data-q="${i}" inputmode="numeric" value="${p.qty}"></label>
     <button class="b sm" data-rm="${i}" title="拿掉">✕</button></div>` }).join('') || '<p class="mut" style="margin:6px 2px 0">還沒有零件</p>';
   $$('[data-q]', box).forEach(e => e.oninput = () => { S.parts[+e.dataset.q].qty = Math.max(0, parseInt(e.value) || 0); setsRow() });
   $$('[data-rm]', box).forEach(e => e.onclick = () => { S.parts.splice(+e.dataset.rm, 1); drawParts() });
   $$('[data-v3]', box).forEach(e => e.onclick = () => view3d(S.parts[+e.dataset.v3]));
+  $$('[data-dx]', box).forEach(e => e.onclick = () => dxfEdit(S.parts[+e.dataset.dx].fid));
   setsRow();
 }
 function setsRow() {
@@ -137,7 +151,7 @@ function setsRow() {
 
 async function runJob(extra) {
   const f = S.form;
-  if (!S.parts.length) return toast('先把 STEP 拖進來');
+  if (!S.parts.length) return toast('先把 STEP／DXF 拖進來');
   const sheet = { L: num(f.L), W: num(f.W), T: num(f.T || (S.parts[0] || {}).thickness) };
   if (!(sheet.L > 0 && sheet.W > 0)) { needMark(); return toast('板材的長、寬要填') }
   const trim = { mode: S.trim };
@@ -234,6 +248,44 @@ function modal(html, wide) { $('#mbox').innerHTML = `<button class="x" onclick="
 function closeModal() { $('#modal').hidden = true; $('#mbox').innerHTML = ''; if (S.simStop) S.simStop() }
 $('#modal').onclick = e => { if (e.target.id === 'modal') closeModal() };
 
+/* ------------------------------------------------------------ 🎯 DXF：點區域選 保留／挖穿／挖槽 */
+async function dxfEdit(fid) {
+  const j = await api('/api/dxf?fid=' + fid); if (!j.ok) return toast('❌ ' + j.message, 5000);
+  const st = j.faces.map(f => f.st), sel = new Set(); let lastDepth = LS.get('dxfDepth', 0.5);
+  const [x0, y0, x1, y1] = j.bbox, pad = Math.max(x1 - x0, y1 - y0) * 0.03 + 1, W = x1 - x0 + 2 * pad, H = y1 - y0 + 2 * pad;
+  const P = pl => pl.map(([x, y]) => `${(x - x0 + pad).toFixed(3)},${(y1 + pad - y).toFixed(3)}`).join(' ');
+  const order = j.faces.map((f, i) => i).sort((a, b) => j.faces[b].area - j.faces[a].area);
+  const sw = Math.max(W, H) / 500, fs = Math.max(W, H) / 40;
+  modal(`<h2>🎯 選區域：${esc(j.name)}</h2>
+    <p class="mut" style="margin:0 0 8px">點圖上的區域（可以點很多塊），再按下面的按鈕。灰＝保留（材料），虛線空白＝挖穿，藍＝挖槽（數字是深度）。挖槽碰到外框的邊會切出去。</p>
+    <div style="background:var(--bg2,#0b0e13);border-radius:10px;overflow:hidden;touch-action:manipulation"><svg id="dxsvg" viewBox="0 0 ${W.toFixed(3)} ${H.toFixed(3)}" style="width:100%;max-height:62vh;display:block"></svg></div>
+    <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px"><span id="dxSel" class="mut">還沒選</span>
+      <button class="b" id="dxKeep">▢ 保留</button><button class="b" id="dxHole">◌ 挖穿</button>
+      <label class="f" style="align-items:center">深度<input id="dxDep" inputmode="decimal" value="${lastDepth}" style="width:70px"></label><button class="b" id="dxPk">▼ 挖槽</button>
+      <button class="b sm" id="dxClr">取消選取</button><span style="flex:1"></span><button class="b acc" id="dxOk">✅ 套用</button></div>`, true);
+  const draw = () => {
+    $('#dxsvg').innerHTML = order.map(i => { const f = j.faces[i], s = st[i], on = sel.has(i);
+      const fill = s === 'keep' ? '#c4cdd833' : s === 'hole' ? 'rgba(0,0,0,0.001)' : '#43d9ff55';
+      return `<polygon data-f="${i}" points="${P(f.poly)}" fill="${on ? '#ff9f1a88' : fill}" stroke="${on ? '#ff9f1a' : s === 'hole' ? '#8994a4' : '#c4cdd8'}" stroke-width="${on ? sw * 2.5 : sw}" ${s === 'hole' && !on ? `stroke-dasharray="${sw * 4} ${sw * 3}"` : ''} style="cursor:pointer"/>` }).join('')
+      + j.faces.map((f, i) => typeof st[i] === 'number' ? `<text x="${(f.pt[0] - x0 + pad).toFixed(3)}" y="${(y1 + pad - f.pt[1]).toFixed(3)}" font-size="${fs}" fill="#43d9ff" style="pointer-events:none" dominant-baseline="hanging">-${st[i]}</text>` : '').join('');
+    $$('#dxsvg polygon').forEach(e => e.onclick = () => { const i = +e.dataset.f; sel.has(i) ? sel.delete(i) : sel.add(i); draw() });
+    $('#dxSel').textContent = sel.size ? `選了 ${sel.size} 塊` : '還沒選';
+  };
+  const setSel = v => { if (!sel.size) return toast('先點圖上的區域'); for (const i of sel) st[i] = v; sel.clear(); draw() };
+  $('#dxKeep').onclick = () => setSel('keep'); $('#dxHole').onclick = () => setSel('hole');
+  $('#dxPk').onclick = () => { const d = num($('#dxDep').value); const T = num(S.form.T); if (!(d > 0)) return toast('深度要大於 0'); if (T > 0 && d >= T) return toast(`深度 ${d} 已經 ≥ 板厚 ${T}，要切穿請按「挖穿」`, 5000); lastDepth = d; LS.set('dxfDepth', d); setSel(d) };
+  $('#dxClr').onclick = () => { sel.clear(); draw() };
+  $('#dxOk').onclick = async () => {
+    const r = await api('/api/dxf', { json: { fid, status: st } }); if (!r.ok) return toast('❌ ' + r.message, 5000);
+    const idx = S.parts.findIndex(p => p.fid === fid), old = S.parts.filter(p => p.fid === fid);
+    for (const p of r.parts) { const o = old.find(x => x.solid === p.solid) || old[0]; p.qty = o ? o.qty : 1 }
+    S.parts = S.parts.filter(p => p.fid !== fid); S.parts.splice(idx < 0 ? S.parts.length : idx, 0, ...r.parts);
+    S.res = null; closeModal(); drawParts(); const e = $('#res'); if (e) e.innerHTML = '';
+    toast(`✅ ${r.parts.length} 個零件，${r.parts.reduce((a, p) => a + p.pockets.length, 0)} 個挖槽深度`);
+  };
+  draw();
+}
+
 /* ------------------------------------------------------------ ▶ 模擬（一層一層切下去） */
 async function simulate(box, name) {
   modal(`<h2>▶ 模擬：${esc(name)}</h2><p class="mut">讀取中…</p>`, true);
@@ -242,11 +294,11 @@ async function simulate(box, name) {
   const sh = (S.res && S.res.sheet) || null;
   modal(`<h2>▶ 模擬：${esc(name)}</h2>
    <canvas class="sim" id="cv"></canvas>
-   <div class="row" style="margin-top:8px"><button class="b acc" id="play">▶ 播放</button>
+   <div class="row" style="margin-top:8px"><div class="seg" id="vm"><button data-v="2" class="on">2D</button><button data-v="3">🧊 2.5D</button></div><button class="b acc" id="play">▶ 播放</button>
    <div class="seg" id="spd"><button data-s="10">10×</button><button data-s="40" class="on">40×</button><button data-s="150">150×</button><button data-s="600">600×</button></div>
    <span id="info" class="mut" style="font-variant-numeric:tabular-nums"></span></div>
    <input type="range" id="tl" min="0" max="${T}" step="${T / 2000}" value="0" style="margin-top:10px">
-   <p class="mut" style="font-size:12px;margin:4px 0 0">顏色越深＝切越深；黑色＝切穿。拉桿可以拖、手機可以滑。</p>`, true);
+   <p class="mut" style="font-size:12px;margin:4px 0 0" id="simTip">顏色越深＝切越深；黑色＝切穿。拉桿可以拖、手機可以滑。</p>`, true);
   const cv = $('#cv'), ctx = cv.getContext('2d');
   const xs = M.map(m => m[0]), ys = M.map(m => m[1]);
   let X0 = Math.min(0, ...xs), Y0 = Math.min(0, ...ys), X1 = Math.max(...xs), Y1 = Math.max(...ys);
@@ -272,13 +324,46 @@ async function simulate(box, name) {
     const [cx, cy] = P(px, py); ctx.beginPath(); ctx.arc(cx, cy, Math.max(4, dia * k * .6), 0, 7); ctx.fillStyle = pz > 0 ? '#43d9ffaa' : '#e51e63'; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
     $('#info').textContent = `${fmtT(t)} / ${fmtT(T)}　X${px.toFixed(2)} Y${py.toFixed(2)} Z${pz.toFixed(2)}`;
   }
+  // ---- 🧊 2.5D：拖曳旋轉、滾輪／兩指縮放；深度放大顯示
+  let v3 = false, yaw = -0.45, pitch = 0.8, zoom = 1, tNow = 0;
+  const SX = sh ? sh.L : X1, SY = sh ? sh.W : Y1, CX = (X0 + SX) / 2, CY = (Y0 + SY) / 2, SPAN = Math.max(SX - X0, SY - Y0, 1);
+  const EZ = Math.max(1, SPAN * 0.04 / T0);
+  function prj(x, y, z) { const a = x - CX, b = y - CY, xr = a * Math.cos(yaw) - b * Math.sin(yaw), yr = a * Math.sin(yaw) + b * Math.cos(yaw), kk = k * zoom * 0.9;
+    return [W / 2 + xr * kk, H / 2 - (yr * Math.cos(pitch) + z * EZ * Math.sin(pitch)) * kk] }
+  function render3(t) {
+    tNow = t; let n = M.findIndex(m => m[3] > t); if (n < 0) n = M.length;
+    ctx.fillStyle = '#0b0f14'; ctx.fillRect(0, 0, W, H);
+    const quad = (z, fill, stroke) => { const c = [[X0, Y0], [SX, Y0], [SX, SY], [X0, SY]].map(([x, y]) => prj(x, y, z)); ctx.beginPath(); c.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath(); if (fill) { ctx.fillStyle = fill; ctx.fill() } if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.stroke() } };
+    quad(-T0, '#3a3326', '#6b5f48');
+    for (const [x, y] of [[X0, Y0], [SX, Y0], [SX, SY], [X0, SY]]) { ctx.beginPath(); ctx.moveTo(...prj(x, y, 0)); ctx.lineTo(...prj(x, y, -T0)); ctx.strokeStyle = '#6b5f48'; ctx.stroke() }
+    quad(0, '#d9c9a355', '#d9c9a3');
+    const B = {}; // 依深度分組，一次畫一條路徑
+    for (let i = 1; i < n; i++) { const a = M[i - 1], b = M[i]; if (b[4] !== 1 || Math.max(a[2], b[2]) >= 0) continue; const z = Math.min(a[2], b[2]), key = -z >= T0 - .05 ? 'thr' : Math.round(-z / T0 * 6); (B[key] = B[key] || []).push(a, b) }
+    for (const key in B) { ctx.beginPath(); const L = B[key]; for (let i = 0; i < L.length; i += 2) { ctx.moveTo(...prj(L[i][0], L[i][1], L[i][2])); ctx.lineTo(...prj(L[i + 1][0], L[i + 1][1], L[i + 1][2])) }
+      ctx.strokeStyle = key === 'thr' ? '#e51e63' : `hsl(${190 - key * 12},85%,${68 - key * 5}%)`; ctx.lineWidth = Math.max(1, dia * k * zoom * 0.35); ctx.lineCap = 'round'; ctx.stroke() }
+    const m = M[Math.max(0, n - 1)]; const [cx, cy] = prj(m[0], m[1], m[2]), [tx, ty] = prj(m[0], m[1], m[2] + 6 / EZ);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(tx, ty); ctx.stroke(); ctx.beginPath(); ctx.arc(cx, cy, 4, 0, 7); ctx.fillStyle = m[2] > 0 ? '#43d9ff' : '#e51e63'; ctx.fill();
+    $('#info').textContent = `${fmtT(t)} / ${fmtT(T)}　X${m[0].toFixed(2)} Y${m[1].toFixed(2)} Z${m[2].toFixed(2)}`;
+  }
+  const draw = t => v3 ? render3(t) : render(t);
+  let drag = null; const pts = new Map();
+  cv.onpointerdown = e => { if (!v3) return; cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); drag = { yaw, pitch, x: e.clientX, y: e.clientY, d: pts.size === 2 ? Math.hypot(...[...pts.values()].reduce((a, b) => [a[0] - b[0], a[1] - b[1]])) : 0, zoom } };
+  cv.onpointermove = e => { if (!v3 || !drag || !pts.has(e.pointerId)) return; pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pts.size === 2) { const d = Math.hypot(...[...pts.values()].reduce((a, b) => [a[0] - b[0], a[1] - b[1]])); if (drag.d) zoom = Math.min(8, Math.max(.3, drag.zoom * d / drag.d)) }
+    else { yaw = drag.yaw + (e.clientX - drag.x) * 0.008; pitch = Math.min(1.45, Math.max(0, drag.pitch + (e.clientY - drag.y) * 0.006)) }
+    render3(tNow) };
+  cv.onpointerup = cv.onpointercancel = e => { pts.delete(e.pointerId); if (!pts.size) drag = null };
+  cv.onwheel = e => { if (!v3) return; e.preventDefault(); zoom = Math.min(8, Math.max(.3, zoom * (e.deltaY < 0 ? 1.15 : 0.87))); render3(tNow) };
+  $$('#vm button').forEach(b => b.onclick = () => { v3 = b.dataset.v === '3'; $$('#vm button').forEach(x => x.classList.toggle('on', x === b));
+    $('#simTip').textContent = v3 ? `拖曳旋轉、滾輪／兩指縮放。深度放大 ${EZ.toFixed(0)} 倍顯示；藍→深藍＝越切越深，紅＝切穿。` : '顏色越深＝切越深；黑色＝切穿。拉桿可以拖、手機可以滑。';
+    if (!v3) { stock(); img = null; drawn = 0 } draw(+tl.value) });
   size(); stock(); render(0);
   let playing = false, spd = 40, lastTs = 0, raf = 0;
   const tl = $('#tl');
-  tl.oninput = () => { playing = false; $('#play').textContent = '▶ 播放'; render(+tl.value) };
+  tl.oninput = () => { playing = false; $('#play').textContent = '▶ 播放'; draw(+tl.value) };
   $$('#spd button').forEach(b => b.onclick = () => { spd = +b.dataset.s; $$('#spd button').forEach(x => x.classList.toggle('on', x === b)) });
-  function loop(ts) { if (!playing) return; const dt = lastTs ? (ts - lastTs) / 1000 : 0; lastTs = ts; let t = +tl.value + dt * spd; if (t >= T) { t = T; playing = false; $('#play').textContent = '▶ 播放' } tl.value = t; render(t); raf = requestAnimationFrame(loop) }
-  $('#play').onclick = () => { playing = !playing; $('#play').textContent = playing ? '⏸ 暫停' : '▶ 播放'; if (playing) { if (+tl.value >= T) { tl.value = 0; stock() } lastTs = 0; raf = requestAnimationFrame(loop) } };
+  function loop(ts) { if (!playing) return; const dt = lastTs ? (ts - lastTs) / 1000 : 0; lastTs = ts; let t = +tl.value + dt * spd; if (t >= T) { t = T; playing = false; $('#play').textContent = '▶ 播放' } tl.value = t; draw(t); raf = requestAnimationFrame(loop) }
+  $('#play').onclick = () => { playing = !playing; $('#play').textContent = playing ? '⏸ 暫停' : '▶ 播放'; if (playing) { if (+tl.value >= T) { tl.value = 0; if (!v3) stock() } lastTs = 0; raf = requestAnimationFrame(loop) } };
   S.simStop = () => { playing = false; cancelAnimationFrame(raf); S.simStop = null };
 }
 
@@ -449,7 +534,7 @@ async function devLoad(refresh) {
 /* ------------------------------------------------------------ 說明 */
 function pHelp() {
   $('#main').innerHTML = `<h1>❓ 說明</h1><div class="card">
-  <h3>基本流程</h3><ol><li>把 SolidWorks 轉出的 STEP 拖進「🛠 加工」（可以一次很多個，一個檔裡多個實體會自動拆開）</li>
+  <h3>基本流程</h3><ol><li>把 SolidWorks 轉出的 STEP 或 DXF 拖進「🛠 加工」（可以一次很多個，一個檔裡多個實體會自動拆開）。DXF 會跳出「🎯 選區域」：直接點圖上的一塊一塊區域，選 保留／挖穿／挖槽＋深度，不用選線段；挖槽碰到外框的那一邊會切出去。DXF 沒有板厚，板厚＝板材填的厚度</li>
   <li>每個零件填「每套幾個」、填套數</li><li>填板材長 × 寬（每次都要填），厚度會自動帶</li>
   <li>選刀具、材料（參數可以改，按「💾 存成預設」記住）</li><li>按「⚙ 算刀路、出 NC」→ 看排版、步驟表、時間 → ▶ 模擬 → 💾 隨身碟或 📤 傳到 NC 機</li></ol>
   <h3>固定的規矩</h3><ul><li>零點：XY 在板材左下角，Z0＝零件頂面；上機校平台後往上扣「板厚＋布膠 0.3」（2 mm 板扣 2.3）</li>

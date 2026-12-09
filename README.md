@@ -3,7 +3,7 @@
 把 SolidWorks 轉出的 STEP 拖進來 → 自動排版 → 刀路 → 乾淨的 NC（不用 Mastercam；Windows，Python 3.11 + PySide6）。
 
 - `app/`：真正的程式（.py＋網頁畫面），更新包 `PC_V<版本>.zip` 就是這個資料夾。
-  - `step2d.py` 讀 STEP（自己解析，不用外部套件）　`geom.py` 刀具補正　`cam.py` 排版、刀路、NC　`job.py` 一次工作
+  - `step2d.py` 讀 STEP（自己解析，不用外部套件）　`dxf2d.py` 讀 DXF、算交點切出區域（點區域選 保留／挖穿／挖槽）　`geom.py` 刀具補正　`cam.py` 排版、刀路、NC　`job.py` 一次工作
   - `upd.py` 線上更新（GitHub Releases）　`web.py` 網頁伺服器（電腦、手機 PIN、裝置互傳）　`sim.py` 模擬　`cfg.py` 設定　`app.py` 主程式（APP_VERSION）
   - `ui.html`／`app.js`／`app.css` 畫面（電腦、手機、平板同一套）
 - `build/`：啟動器（PyInstaller 打包成 `PlateCut.exe`）＋本機一鍵安裝 `build.ps1`＋自我測試 `selftest.py`。

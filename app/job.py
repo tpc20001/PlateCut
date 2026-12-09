@@ -14,14 +14,19 @@ def run(parts, sheet, tool, mat, st, sets=1, trim=None):
         prep['id'] = i; prep['name'] = p['name']; prep['thickness'] = p['thickness']
         preps.append(prep)
         for w in prep['warnings']: out['warnings'].append(f'{p["name"]}：{w}')
-    if st['spacing'] < tool['dia'] + 0.3:
-        out['warnings'].append(f'零件間距 {st["spacing"]} 比刀徑 {tool["dia"]} 加 0.3 還小，相鄰的零件會切到')
+    if st['spacing'] < tool['dia']:
+        out['warnings'].append(f'⛔ 零件間距 {st["spacing"]:g} 比刀徑 {tool["dia"]:g} 還小，切外框會削到旁邊的零件 → 已經自動改成 {round(tool["dia"] + 0.3, 2):g}')
+        st['spacing'] = round(tool['dia'] + 0.3, 2)
+    elif st['spacing'] < tool['dia'] + 0.3:
+        out['warnings'].append(f'零件間距 {st["spacing"]:g} 只比刀徑 {tool["dia"]:g} 大一點點，建議至少 {round(tool["dia"] + 0.3, 2):g}')
     T = float(sheet['T'])
     use = []
     for i, p in enumerate(parts):
         q = int(p.get('qty', 1)) * int(sets)
         if q <= 0: continue
-        if abs(p['thickness'] - T) > 0.05:
+        for pk in p.get('pockets') or []:
+            if pk['depth'] >= T - 0.05: out['warnings'].append(f'{p["name"]}：挖槽深度 {pk["depth"]:g} 已經 ≥ 板厚 {T:g}，會切穿')
+        if p['thickness'] and abs(p['thickness'] - T) > 0.05:
             out['warnings'].append(f'{p["name"]} 板厚 {p["thickness"]:g}，跟板材 {T:g} 不一樣 → 這片不排它')
             continue
         bx0, by0, bx1, by1 = preps[i]['bbox']

@@ -47,6 +47,17 @@ def suggest_step(depth, max_step, feed):
     return None
 
 
+OPEN_OVER = 0.5   # 開放式口袋：碰到外框的那一邊，刀心切出去 0.5 mm（不留牆）
+
+
+def seg_mid(s):
+    if s[0] == 'L': return ((s[1][0] + s[2][0]) / 2, (s[1][1] + s[2][1]) / 2)
+    if s[0] == 'C': return s[4]
+    p0, p1, c, ccw = s[1], s[2], s[3], s[4]
+    a = ang(c, p0) + sweep(ang(c, p0), ang(c, p1), ccw) / 2; r = dist(p0, c)
+    return (c[0] + r * math.cos(a), c[1] + r * math.sin(a))
+
+
 # ------------------------------------------------------------------ 零件準備（補正後的刀路）
 def prepare_part(part, tool_dia):
     """回傳 {'contour': [(loop, is_hole)], 'pockets': [{'depth', 'loops': [(loop, is_island)]}], 'warnings', 'bbox'}."""
@@ -66,11 +77,13 @@ def prepare_part(part, tool_dia):
     pockets = []
     for pk in sorted(part.get('pockets') or [], key=lambda p: p['depth']):
         loops = [normalize_circle(lp) for lp in pk['loops']]
+        opens = [tuple(m) for m in pk.get('open') or []]           # 開放的邊（碰到零件外面）：刀要切出去
         items = []
         for lp, lvl in classify(loops):
             island = lvl % 2 == 1
             lp = orient_material_right(lp, not island)              # 口袋外圈＝像孔（逆時針），島＝像外框（順時針）
-            off, w = offset_left(lp, r)
+            dd = [-OPEN_OVER if opens and any(dist(seg_mid(s), m) < 2e-3 for m in opens) else r for s in lp] if opens else r
+            off, w = offset_left(lp, dd)
             for x in w: warns.append(f'口袋 {pk["depth"]}：' + x)
             if off: items.append((rotate_start(off), island))
             elif not island: warns.append(f'口袋 {pk["depth"]}：太小，刀下不去（略過）')
@@ -447,7 +460,7 @@ def trim_auto(rects, L, W, g):
         return max(rs, key=lambda t: t[0] * t[1])
     if X < L - 0.5: C.append(('直切（X）', [(X, -e), (X, W + e)], 0, best((L - X, W))))
     if Y < W - 0.5: C.append(('直切（Y）', [(L + e, Y), (-e, Y)], 0, best((L, W - Y))))
-    if X < L - 0.5 and Y < W - 0.5: C.append(('切一個角', [(X, -e), (X, Y), (-e, Y)], 1, best((L - X, W), (L, W - Y))))
+    if X < L - 0.5 and Y < W - 0.5: C.append(('L 形', [(-e, Y), (X, Y), (X, -e)], 1, best((L - X, W), (L, W - Y))))   # 沿陣列上緣走到邊，再垂直往下
     for Ys in sorted({r[3] for r in E}):
         lo = [r for r in E if r[3] <= Ys + 1e-9]; hi = [r for r in E if r[3] > Ys + 1e-9]
         if not lo or not hi: continue
@@ -463,6 +476,8 @@ def trim_auto(rects, L, W, g):
     C = [c for c in C if min(c[3]) >= 5]                     # 剩不到 5 mm 寬的不算料，不用切
     if not C: return None
     def plen(P): return sum(math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]) for i in range(1, len(P)))
+    Ls = [c for c in C if c[0] == 'L 形']          # 使用者要的：有 L 形就用 L 形（上面、右邊的料都留著）
+    if Ls: C = Ls
     top = max(c[3][0] * c[3][1] for c in C)
     ok = [c for c in C if c[3][0] * c[3][1] >= top * 0.97]   # 差不到 3% 當作一樣大
     c = min(ok, key=lambda c: (c[2], plen(c[1])))
