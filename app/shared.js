@@ -71,7 +71,7 @@ async function dxfEdit(fid) {
   const order = j.faces.map((f, i) => i).sort((a, b) => j.faces[b].area - j.faces[a].area);
   const sw = Math.max(W, H) / 500, fs = Math.max(W, H) / 40;
   modal(`<h2>🎯 選區域：${esc(j.name)}</h2>
-    <p class="mut" style="margin:0 0 8px">點圖上的區域（可以點很多塊），再按下面的按鈕。灰＝保留（材料），虛線空白＝挖穿，藍＝挖槽（數字是深度）。挖槽碰到外框的邊會切出去。</p>
+    <p class="mut" style="margin:0 0 8px">點圖上的區域（可以點很多塊），再按下面的按鈕。滾輪／兩指縮放，點兩下還原。灰＝保留（材料），虛線空白＝挖穿，藍＝挖槽（數字是深度）。挖槽碰到外框的邊會切出去。</p>
     <div style="background:var(--bg2,#0b0e13);border-radius:10px;overflow:hidden;touch-action:manipulation"><svg id="dxsvg" viewBox="0 0 ${W.toFixed(3)} ${H.toFixed(3)}" style="width:100%;max-height:62vh;display:block"></svg></div>
     <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px"><span id="dxSel" class="mut">還沒選</span>
       <button class="b" id="dxKeep">▢ 保留</button><button class="b" id="dxHole">◌ 挖穿</button>
@@ -85,6 +85,22 @@ async function dxfEdit(fid) {
     $$('#dxsvg polygon').forEach(e => e.onclick = () => { const i = +e.dataset.f; sel.has(i) ? sel.delete(i) : sel.add(i); draw() });
     $('#dxSel').textContent = sel.size ? `選了 ${sel.size} 塊` : '還沒選';
   };
+  // 縮放：滾輪、兩指；放大後拖曳移動；點兩下還原（點一下還是選區域）
+  const svg = $('#dxsvg'); let vb = [0, 0, W, H], moved = false; const pts = new Map(); let g0 = null;
+  const setVB = () => svg.setAttribute('viewBox', vb.map(v => v.toFixed(3)).join(' '));
+  const zoomAt = (cx, cy, f) => { const r = svg.getBoundingClientRect(), k = vb[2] / r.width, px = vb[0] + (cx - r.left) * k, py = vb[1] + (cy - r.top) * (vb[3] / r.height);
+    const nw = Math.min(W, Math.max(W / 40, vb[2] * f)), nh = nw * H / W; vb = [px - (px - vb[0]) * nw / vb[2], py - (py - vb[1]) * nh / vb[3], nw, nh]; setVB() };
+  svg.onwheel = e => { e.preventDefault(); zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 0.8 : 1.25) };
+  svg.ondblclick = () => { vb = [0, 0, W, H]; setVB() };
+  svg.onpointerdown = e => { pts.set(e.pointerId, [e.clientX, e.clientY]); moved = false; g0 = { vb: vb.slice(), pts: new Map(pts) } };
+  svg.onpointermove = e => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, [e.clientX, e.clientY]); const r = svg.getBoundingClientRect(), k = vb[2] / r.width;
+    if (pts.size === 2 && g0 && g0.pts.size === 2) { const [a, b] = [...pts.values()], [a0, b0] = [...g0.pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), d0 = Math.hypot(a0[0] - b0[0], a0[1] - b0[1]);
+      if (d0 > 10) { vb = g0.vb.slice(); zoomAt((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, d0 / d) } moved = true; return }
+    const s = g0 && g0.pts.get(e.pointerId); if (!s || vb[2] >= W - 1e-9) return; const dx = e.clientX - s[0], dy = e.clientY - s[1];
+    if (Math.hypot(dx, dy) > 5) { moved = true; vb[0] = g0.vb[0] - dx * k; vb[1] = g0.vb[1] - dy * k; setVB() } };
+  svg.onpointerup = svg.onpointercancel = e => { pts.delete(e.pointerId); if (!pts.size) g0 = null };
+  svg.addEventListener('click', e => { if (moved) { e.stopPropagation(); moved = false } }, true);
+  svg.style.touchAction = 'none';
   const setSel = v => { if (!sel.size) return toast('先點圖上的區域'); for (const i of sel) st[i] = v; sel.clear(); draw() };
   $('#dxKeep').onclick = () => setSel('keep'); $('#dxHole').onclick = () => setSel('hole');
   $('#dxPk').onclick = () => { const d = num($('#dxDep').value); const T = num(S.form.T); if (!(d > 0)) return toast('深度要大於 0'); if (T > 0 && d >= T) return toast(`深度 ${d} 已經 ≥ 板厚 ${T}，要切穿請按「挖穿」`, 5000); lastDepth = d; LS.set('dxfDepth', d); setSel(d) };

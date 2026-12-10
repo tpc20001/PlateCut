@@ -62,21 +62,24 @@ function drawSet() {
       <label class="f">零件間距<input id="fS" inputmode="decimal" value="${esc(f.spacing)}"></label>
       <label class="f">套數<input id="fN" inputmode="numeric" value="${esc(f.sets)}"></label>
     </div>
-    <div class="sec">刀具與材料 <button class="b sm lkb" data-lg="m" title="解鎖／鎖住參數">🔒</button></div>
+    <div class="sec">刀具與材料 <button class="b sm lkb" data-lg="m" title="解鎖／鎖住參數">🔒</button>${f.matOv ? '<button class="b sm" id="savePre" title="存成這支刀＋這個材料的預設（這個瀏覽器）">💾 存成預設</button>' : ''}</div>
     <div class="sgrid">
-      <label class="f">刀具<select id="fTool">${S.cfg.tools.map(t => `<option value="${esc(t.id)}" ${t.id === f.tool ? 'selected' : ''}>${esc(t.id)} Ø${t.dia}</option>`).join('')}</select></label>
+      <label class="f">刀具<select id="fTool">${S.cfg.tools.map(t => `<option value="${esc(t.id)}" ${t.id === f.tool ? 'selected' : ''}>${esc(t.id)} Ø${t.dia}</option>`).join('')}<option value="__add">＋ 加刀具…</option></select></label>
       <label class="f">材料<select id="fMat">${S.cfg.materials.map(x => `<option ${x === f.mat ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
       ${[['rpm', '轉速 S'], ['feed', '進給 F'], ['plunge', '下刀 F'], ['step', '每層 ≤']].map(([k, n]) => `<label class="f">${n}<input id="m_${k}" class="lk" data-lg="m" readonly inputmode="decimal" value="${m[k]}"></label>`).join('')}
     </div>
+    ${S.cfg.presets[`${tl.id}|${f.mat}`] ? '' : `<div class="msg w" style="margin-top:8px">這支刀＋${esc(f.mat)}還沒有參數：按 🔒 解鎖、填好，再按 💾 存成預設</div>`}
     <div class="sec">裁板</div>
     <div class="row"><div class="seg" id="fTrim"><button data-t="none" class="${f.trim === 'none' ? 'on' : ''}">不裁</button><button data-t="auto" class="${f.trim !== 'none' ? 'on' : ''}">✂ L 形</button></div>
       <span class="mut" style="font-size:12.5px">沿零件陣列上緣走到邊，再垂直往下</span></div>`;
   const bind = (id, k, isNum = true) => { const e = $('#' + id); e.oninput = () => { f[k] = e.value; mark(); saveForm(); schedule() } };
   bind('fL', 'L'); bind('fW', 'W'); bind('fT', 'T'); bind('fM', 'margin'); bind('fS', 'spacing');
   $('#fN').oninput = e => { f.sets = Math.max(1, parseInt(e.target.value) || 1); schedule() };
-  $('#fTool').onchange = e => { f.tool = e.target.value; f.matOv = null; saveForm(); drawSet(); schedule() };
+  $('#fTool').onchange = e => { if (e.target.value === '__add') { e.target.value = f.tool; return addTool() } f.tool = e.target.value; f.matOv = null; saveForm(); drawSet(); schedule() };
   $('#fMat').onchange = e => { f.mat = e.target.value; f.matOv = null; saveForm(); drawSet(); schedule() };
-  for (const k of ['rpm', 'feed', 'plunge', 'step']) $('#m_' + k).oninput = e => { f.matOv = Object.assign(f.matOv || {}, { [k]: num(e.target.value) }); schedule() };
+  for (const k of ['rpm', 'feed', 'plunge', 'step']) $('#m_' + k).oninput = e => { const first = !f.matOv; f.matOv = Object.assign(f.matOv || {}, { [k]: num(e.target.value) }); schedule(); if (first) { drawSet(); lockSet('m', false); const i = $('#m_' + k); i.focus(); i.setSelectionRange(99, 99) } };
+  if ($('#savePre')) $('#savePre').onclick = () => { const m = curMat(); if (Object.values(m).some(v => !(v > 0))) return toast('參數要大於 0');
+    const key = `${curTool().id}|${f.mat}`, mine = LS.get('presets', {}); mine[key] = m; LS.set('presets', mine); S.cfg.presets[key] = m; f.matOv = null; drawSet(); toast(`💾 ${key} 存成預設（這個瀏覽器）`) };
   $$('#fTrim button').forEach(b => b.onclick = () => { f.trim = b.dataset.t; saveForm(); drawSet(); schedule() });
   // 🔒 參數、板厚預設鎖住：按 🔒、右鍵、點兩下才解鎖
   const lockSet = (g, lock) => { $$(`input.lk[data-lg="${g}"]`).forEach(i => i.readOnly = lock); $$(`.lkb[data-lg="${g}"]`).forEach(b => b.textContent = lock ? '🔒' : '🔓') };
@@ -88,6 +91,16 @@ function drawSet() {
     for (const id of ['fL', 'fW', 'fT']) $('#' + id).classList.toggle('need', !(num($('#' + id).value) > 0));
     const sp = $('#fS'), bad = num(sp.value) < tl.dia; sp.classList.toggle('need', bad); sp.title = bad ? `間距不能小於刀徑 ${tl.dia}` : '';
   }
+}
+
+function addTool() {
+  modal(`<h2>＋ 加刀具</h2><div class="sgrid"><label class="f">T 號<input id="tNo" inputmode="numeric" placeholder="例：224"></label><label class="f">直徑 Ø（mm）<input id="tDia" inputmode="decimal" placeholder="例：1.0"></label><label class="f">名稱<input id="tNm" placeholder="例：M1.0 鳳梨刀"></label></div>
+    <div class="row" style="margin-top:12px"><button class="b acc" id="tOk">加入</button><span class="mut" style="font-size:12.5px">刀具存在這個瀏覽器；加好之後選材料、解鎖填參數、存成預設。</span></div>`);
+  $('#tOk').onclick = () => { const no = parseInt($('#tNo').value), dia = num($('#tDia').value);
+    if (!(no > 0 && no < 10000)) return toast('T 號要是 1～9999 的數字'); if (!(dia > 0.1 && dia < 30)) return toast('直徑看起來不對');
+    const id = 'T' + no; if (S.cfg.tools.some(t => t.id === id)) return toast(id + ' 已經有了');
+    S.cfg.tools.push({ id, no, name: $('#tNm').value.trim() || `Ø${dia}`, dia }); LS.set('tools', S.cfg.tools);
+    S.form.tool = id; S.form.matOv = null; saveForm(); closeModal(); drawSet(); schedule(); toast('＋ ' + id) };
 }
 
 /* ------------------------------------------------------------ 匯入（左邊） */
@@ -153,7 +166,8 @@ async function run() {
     cam: S.cfg.cam, spacing: isFinite(sp) ? sp : 3, margin: num(f.margin) || 0, sets: f.sets, trim: { mode: f.trim === 'none' ? 'none' : 'auto' } });
   if (my !== runN) return;
   if (!j.ok) { status(''); $('#res').innerHTML = `<div class="msg e">❌ ${esc(j.message)}</div>`; return }
-  S.res = j; drawRes(); status(`✅ ${((Date.now() - t0) / 1000).toFixed(1)} 秒算好`);
+  const first = !S.res; S.res = j; drawRes(); status(`✅ ${((Date.now() - t0) / 1000).toFixed(1)} 秒算好`);
+  if (first && innerWidth < 860) setTimeout(() => $('#status').scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);   // 手機：第一次算好捲到結果
 }
 function status(t) { $('#status').textContent = t }
 function intro() { return `<div class="card mut" style="font-size:13.5px;line-height:1.8"><b style="color:var(--tx2)">怎麼用</b><br>1. 把 SolidWorks 轉出的 STEP（或 DXF）拖到左邊，可以一次很多個<br>2. 填板材長、寬（厚度會自動帶）<br>3. 自動排版、算刀路 → 看模擬 → 下載 NC＋JPG<br><span style="font-size:12px">檔案不會上傳，全部在這台裝置上算。</span></div>` }
@@ -177,6 +191,7 @@ function drawRes() {
       <div class="dlrow"><button class="b" data-sim="${s.index - 1}">▶ 模擬</button><button class="b acc" data-dl="${s.index - 1}">⬇ NC＋JPG</button><button class="b sm" data-nc="${s.index - 1}">只要 NC</button></div></div>`;
   }
   box.innerHTML = h;
+  $$('.sheet svg', box).forEach(sv => { sv.style.cursor = 'zoom-in'; sv.onclick = () => { modal(`<h2>第 ${sv.dataset.sheet} 片</h2><div class="sheet">${sv.outerHTML}</div>`, true); const big = $('#mbox svg'); big.style.cursor = ''; big.onclick = null } });
   $$('[data-sim]', box).forEach(b => b.onclick = () => simulate('mem', `${j.id}/${b.dataset.sim}`, r.sheets[+b.dataset.sim].file));
   $$('[data-dl]', box).forEach(b => b.onclick = () => download(+b.dataset.dl, true));
   $$('[data-nc]', box).forEach(b => b.onclick = () => download(+b.dataset.nc, false));
