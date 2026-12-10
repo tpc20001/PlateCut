@@ -1,0 +1,28 @@
+name: Web (PlateCut 網頁版)
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', 'web/**', 'build/make_web.py', 'tests/**', '.github/workflows/web.yml']
+  workflow_dispatch:
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: 計算核心測試（跟電腦版 NC 逐字比對）
+        run: python tests/test_engine.py
+      - name: 裝 Playwright
+        run: pip install playwright && python -m playwright install --with-deps chromium
+      - name: 網頁測試（本機 Python）
+        run: python tests/test_web.py
+      - name: 網頁測試（真的 Pyodide）＋截圖
+        run: mkdir -p shots && python tests/test_web.py --pyodide --shots shots
+      - name: 做網站
+        run: python build/make_web.py site
+      - uses: actions/upload-artifact@v4
+        with: { name: platecut-web, path: site }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: web-shots, path: shots }

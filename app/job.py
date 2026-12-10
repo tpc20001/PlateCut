@@ -30,7 +30,7 @@ def run(parts, sheet, tool, mat, st, sets=1, trim=None):
             out['warnings'].append(f'{p["name"]} 板厚 {p["thickness"]:g}，跟板材 {T:g} 不一樣 → 這片不排它')
             continue
         bx0, by0, bx1, by1 = preps[i]['bbox']
-        use.append({'id': i, 'w': bx1 - bx0, 'h': by1 - by0, 'qty': q})
+        use.append({'id': i, 'w': bx1 - bx0, 'h': by1 - by0, 'qty': q, 'rot': bool(p.get('rot90', True))})
     sheets, unfit = cam.nest(use, sheet, st)
     out['unfit'] = unfit
     if unfit: out['warnings'].append(f'有 {unfit} 個零件比板材還大，排不進去')

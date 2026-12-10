@@ -35,7 +35,7 @@ def zip_dir(zf, d, prefix=''):
 
 
 def kit_files():
-    skip = {'__pycache__', 'out', 'dist', 'work', 'Data', 'LOG', 'UPDATE', 'app_backup', '.git'}
+    skip = {'__pycache__', 'out', 'dist', 'work', 'Data', 'LOG', 'UPDATE', 'app_backup', '.git', 'site'}
     for f in sorted(ROOT.rglob('*')):
         if f.is_file() and not (set(f.relative_to(ROOT).parts) & skip) and f.suffix != '.pyc': yield f
 

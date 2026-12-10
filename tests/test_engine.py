@@ -1,0 +1,47 @@
+"""網頁版 engine 測試（一般 Python 就能跑；Pyodide 裡也是同一份）."""
+import sys, json, tempfile, pathlib
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / 'app'))
+import engine, cfg as cfgmod, web
+
+ok_all = True
+def check(name, cond, info=''):
+    global ok_all
+    print(('  [PASS] ' if cond else '  [FAIL] ') + name + (f'  ({info})' if info and not cond else ''))
+    ok_all = ok_all and bool(cond)
+
+E = lambda cmd, d=None, raw=None: json.loads(engine.call(cmd, json.dumps(d or {}), raw))
+dft = E('defaults'); check('defaults', dft['ok'] and dft['tools'][0]['id'] == 'T223')
+step = (HERE / 'BM0101-20260717.STEP').read_bytes()
+r = E('load', {'name': 'BM0101-20260717.STEP'}, step); check('讀 STEP', r['ok'] and len(r['parts']) == 1, r.get('message'))
+pid = r['parts'][0]['id']
+mat = dft['presets']['T223|電木']
+job = {'parts': [{'id': pid, 'qty': 10}], 'sheet': {'L': 300, 'W': 80, 'T': 2}, 'tool': 'T223', 'mat': mat, 'mat_name': '電木', 'spacing': 3, 'margin': 3, 'trim': {'mode': 'none'}}
+r = E('run', job); check('算刀路', r['ok'] and r['result']['sheets'][0]['count'] == 10, r.get('message'))
+nc = E('nc', {'ref': r['id'] + '/0'}); check('拿 NC', nc['ok'] and nc['name'] == 'BM0101-20260717_x10.NC' and 'M30' in nc['nc'][-60:], nc.get('name'))
+# 跟電腦版伺服器同樣輸入的 NC 比對
+root = pathlib.Path(tempfile.mkdtemp()); (root / 'Data').mkdir()
+A = web.App(cfgmod.Cfg(root / 'Data' / 's.json'), root, 'x', lambda m: None)
+lr = A.core.load('BM0101-20260717.STEP', step)
+dr = A.core.run([{'id': lr['parts'][0]['id'], 'qty': 10}], {'L': 300, 'W': 80, 'T': 2}, A.cfg.tool('T223'), A.cfg.preset('T223', '電木'),
+                dict(A.cfg.get('cam'), spacing=3.0, margin=3.0, allow_rotate=True), trim={'mode': 'none'})
+check('NC 跟電腦版逐字相同', A.core.nc(dr['id'] + '/0')[1] == nc['nc'])
+sm = E('sim', {'ref': r['id'] + '/0'}); check('模擬', sm['ok'] and len(sm['sim']['moves']) > 100)
+# 不可以轉 90°
+r2 = E('run', dict(job, parts=[{'id': pid, 'qty': 10, 'rot90': False}], sheet={'L': 80, 'W': 300, 'T': 2}))
+r3 = E('run', dict(job, sheet={'L': 80, 'W': 300, 'T': 2}))
+check('每個零件可不可以轉 90°', r2['ok'] and r3['ok'] and all(p['rot'] is False for s in r2['result']['sheets'] for p in s['parts']), '')
+# DXF
+dxr = (HERE / 'TEST_REGIONS.dxf').read_bytes()
+d = E('load', {'name': 'TEST_REGIONS.dxf'}, dxr); check('讀 DXF', d['ok'] and d.get('dxf') and len(d['parts']) == 2, d.get('message'))
+v = E('dxf_view', {'fid': d['dxf']}); stv = [f['st'] for f in v['faces']]; stv[1] = 1.0; stv[3] = 0.8
+d2 = E('dxf_set', {'fid': d['dxf'], 'status': stv}); check('DXF 選區域', d2['ok'] and d2['parts'][0]['pockets'] == [0.8, 1.0], d2.get('parts', [{}])[0].get('pockets'))
+# 多檔＋多片
+r4 = E('run', dict(job, parts=[{'id': pid, 'qty': 30}] + [{'id': p['id'], 'qty': 3} for p in d2['parts']], trim={'mode': 'auto'}))
+check('多檔、多片板、L 形裁板', r4['ok'] and len(r4['result']['sheets']) >= 2 and r4['result']['sheets'][0]['trim'] is not None, len(r4['result']['sheets']) if r4['ok'] else r4)
+check('多零件檔名', r4['ok'] and '_x' in r4['result']['sheets'][0]['file'] and r4['result']['sheets'][0]['file'].endswith('_S1.NC'), r4['result']['sheets'][0]['file'] if r4['ok'] else '')
+bad = E('load', {'name': 'x.step'}, b'hello'); check('壞檔案說人話', not bad['ok'] and ('讀不懂' in bad['message'] or '找不到' in bad['message']))
+check('間距 < 刀徑', any('⛔' in w for w in E('run', dict(job, spacing=1))['result']['warnings']))
+check('過期的結果', not E('nc', {'ref': 'nope/0'})['ok'])
+check('不認得的指令', not E('zzz')['ok'])
+print('ENGINE TEST:', 'ALL PASS' if ok_all else 'FAIL'); sys.exit(0 if ok_all else 1)

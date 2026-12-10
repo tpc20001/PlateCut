@@ -22,3 +22,11 @@
 
 ## 埠
 本機 127.0.0.1:8481；Tailscale HTTPS 9481（只動自己這個埠：不碰 443 TikLive、9361 FusionStitch、9461 SortCut）。
+
+## 網頁版（GitHub Pages）
+- 瀏覽器裡用 **Pyodide** 跑電腦版同一份 Python（`app/engine.py` → `app/core_api.py` → step2d／dxf2d／cam／job／sim），NC 跟電腦版逐字相同。檔案不上傳。
+- 畫面：`web/`（index.html、web.js、web.css、worker.js）＋ `app/shared.js`（3D 選底面、DXF 選區域、模擬、排版圖、JPG；電腦版也用同一份）＋ `app/app.css`。
+- 做網站：`python build/make_web.py site` → `site/` 整個資料夾就是網站（不含電腦版專用的程式、不含帳號）。
+- 測試：`python tests/test_engine.py`（engine，跟電腦版 NC 比對）、`python tests/test_web.py`（畫面，本機 Python 代替 Pyodide）、`python tests/test_web.py --pyodide`（真的 Pyodide，要能連 cdn.jsdelivr.net）。
+- GitHub Actions `web.yml`：push 後自動跑上面全部，網站和截圖放在 artifact。
+- 發佈：照 PlateNest 的做法，組織 **PlateCut** 的倉庫 **PlateCut.github.io**（main 根目錄＝網站）→ https://platecut.github.io/ 。把 `site/` 的內容推到那個倉庫的 main（commit 用 `-c user.name=PlateCut -c user.email=platecut@users.noreply.github.com`）。

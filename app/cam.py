@@ -112,7 +112,7 @@ def nest(parts, sheet, st):
     if total == 0: return [], 0
     if len(parts) == 1:
         p = parts[0]; best = None
-        for rot in ((False, True) if rot_ok else (False,)):
+        for rot in ((False, True) if rot_ok and p.get('rot', True) else (False,)):
             w, h = (p['h'], p['w']) if rot else (p['w'], p['h'])
             cols = int((UW + 1e-6) // (w + S)); rows = int((UH + 1e-6) // (h + S))
             if cols * rows > (best[0] if best else 0): best = (cols * rows, rot, cols, rows, w, h)
@@ -135,7 +135,7 @@ def nest(parts, sheet, st):
         free = [(0.0, 0.0, UW, UH)]; pl = []; rest = []
         for p in left:
             best = None
-            for rot in ((False, True) if rot_ok else (False,)):
+            for rot in ((False, True) if rot_ok and p.get('rot', True) else (False,)):
                 w, h = (p['h'], p['w']) if rot else (p['w'], p['h'])
                 w += S; h += S
                 for fx, fy, fw, fh in free:

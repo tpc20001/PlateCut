@@ -1,0 +1,47 @@
+[hidden]{display:none!important}
+/* 網頁版：左邊零件、右邊設定＋結果；手機一欄 */
+html,body{height:auto;min-height:100%}
+#top{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--bd);background:var(--side);position:sticky;top:0;z-index:10}
+#top img{width:28px;height:28px;border-radius:7px}#top b{font-size:16px;color:var(--tx2)}#top small{color:var(--sub)}
+#top #eng{margin-left:auto}
+#wrap{display:grid;grid-template-columns:minmax(300px,380px) 1fr;gap:16px;padding:16px;align-items:start;max-width:1500px;margin:0 auto}
+#left{position:sticky;top:64px;max-height:calc(100vh - 80px);overflow:auto;padding-right:2px}
+#right{min-width:0;padding:0;overflow:visible}
+.drop{padding:34px 16px}
+.lhead{display:flex;align-items:center;gap:8px;margin:2px 2px 0}
+.lhead b{color:var(--tx2)}
+.pcard{background:var(--panel);border:1px solid var(--bd);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px}
+.pcard.err{border-color:var(--bad)}
+.pcard.busy{opacity:.6}
+.pcard .pv{background:#0b0f14;border-radius:9px;height:120px;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.pcard .pv svg{width:100%;height:100%}
+.pcard .nm{display:flex;align-items:center;gap:6px}
+.pcard .nm b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--tx2)}
+.pcard small{color:var(--sub)}
+.pcard .ctl{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.qty{display:inline-flex;align-items:center;border:1px solid var(--bd2);border-radius:9px;overflow:hidden}
+.qty button{background:var(--btn);border:0;color:var(--tx);width:30px;height:34px;font-size:16px;cursor:pointer}
+.qty input{width:56px;border:0;border-radius:0;text-align:center;padding:6px 2px}
+.ck{display:inline-flex;align-items:center;gap:5px;font-size:13px;color:var(--sub);cursor:pointer}
+.sgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:10px;align-items:end}
+.sgrid input,.sgrid select{width:100%}
+.sgrid .lkrow{display:flex;gap:6px;align-items:flex-end}
+.sgrid .lkrow label{flex:1;min-width:0}
+.sgrid .lkrow .lkb{flex:none;height:38px}
+.sec{font-size:12px;color:var(--sub);margin:12px 0 6px;display:flex;align-items:center;gap:8px}
+.sec:first-child{margin-top:0}
+#status{min-height:22px;margin:0 2px 8px;color:var(--sub);font-size:13px}
+.sum{display:flex;gap:18px;flex-wrap:wrap;align-items:center}
+.sum div small{display:block;color:var(--sub);font-size:12px}
+.sum b{font-size:20px;color:var(--tx2)}
+details.steps summary{cursor:pointer;color:var(--sub);font-size:13px;margin:6px 0}
+.dlrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.tips{color:var(--sub);font-size:12.5px;margin-top:8px}
+@media (max-width:860px){
+  #wrap{grid-template-columns:1fr;padding:10px;gap:10px}
+  #left{position:static;max-height:none;overflow:visible}
+  .pcard{flex-direction:row;flex-wrap:wrap}
+  .pcard .pv{width:96px;height:72px;flex:none}
+  .pcard .body{flex:1;min-width:0}
+  .drop{padding:22px 12px}
+}

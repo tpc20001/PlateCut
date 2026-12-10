@@ -1,0 +1,67 @@
+"""網頁版畫面測試：python tests/test_web.py [--pyodide] [--shots 資料夾]
+
+預設：用本機 Python 跑 engine（網址加 ?pyhttp=1），不用連網路。
+--pyodide：用真的 Pyodide（要能連 cdn.jsdelivr.net；GitHub Actions 用這個）。
+"""
+import sys, json, threading, tempfile, urllib.parse, pathlib, functools
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+HERE = pathlib.Path(__file__).resolve().parent; ROOT = HERE.parent
+sys.path.insert(0, str(ROOT / 'app')); sys.path.insert(0, str(ROOT / 'build'))
+import make_web
+PYO = '--pyodide' in sys.argv
+SHOTS = sys.argv[sys.argv.index('--shots') + 1] if '--shots' in sys.argv else None
+site = make_web.build(pathlib.Path(tempfile.mkdtemp()) / 'site')
+if not PYO: import engine
+
+
+class H(SimpleHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_POST(self):
+        if not self.path.startswith('/engine/') or PYO: return self.send_error(404)
+        n = int(self.headers.get('Content-Length') or 0); raw = self.rfile.read(n) if n else None
+        res = engine.call(self.path.split('/')[2], urllib.parse.unquote(self.headers.get('X-Arg') or '{}'), raw).encode()
+        self.send_response(200); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(res))); self.end_headers(); self.wfile.write(res)
+
+
+srv = ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(H, directory=str(site)))
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+url = f'http://127.0.0.1:{srv.server_address[1]}/' + ('' if PYO else '?pyhttp=1')
+ok_all = True
+def check(name, cond, info=''):
+    global ok_all
+    print(('  [PASS] ' if cond else '  [FAIL] ') + name + (f'  ({info})' if info and not cond else '')); ok_all = ok_all and bool(cond)
+
+from playwright.sync_api import sync_playwright
+with sync_playwright() as p:
+    b = p.chromium.launch()
+    for W, H_, tag in ((1280, 900, 'pc'), (390, 844, 'phone')):
+        pg = b.new_page(viewport={'width': W, 'height': H_}, accept_downloads=True)
+        errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
+        pg.goto(url); pg.wait_for_selector('#fL', timeout=180000 if PYO else 20000)
+        check(f'[{tag}] 計算核心載入', pg.locator('#fL').count() == 1)
+        pg.set_input_files('#fi', [str(HERE / 'BM0101-20260717.STEP'), str(HERE / 'TEST_REGIONS.dxf')])
+        pg.wait_for_selector('#dxOk', timeout=60000)
+        check(f'[{tag}] DXF 自動跳選區域', pg.locator('#dxsvg polygon').count() == 6)
+        pg.click('#dxsvg polygon[data-f="3"]', force=True); pg.fill('#dxDep', '0.8'); pg.click('#dxPk'); pg.click('#dxOk')
+        pg.wait_for_function("document.querySelectorAll('.pcard:not(.busy)').length === 3", timeout=30000)
+        check(f'[{tag}] 3 個零件', pg.locator('.pcard').count() == 3)
+        check(f'[{tag}] 板厚自動帶 2、鎖住', pg.eval_on_selector('#fT', 'e => e.value') == '2' and pg.eval_on_selector('#fT', 'e => e.readOnly'))
+        check(f'[{tag}] 參數鎖住', pg.eval_on_selector('#m_feed', 'e => e.readOnly'))
+        pg.fill('.pcard [data-q="0"]', '10'); pg.fill('#fL', '300'); pg.fill('#fW', '120')
+        pg.wait_for_selector('.sheet', timeout=60000); pg.wait_for_timeout(800)
+        check(f'[{tag}] 自動排版、出結果', pg.locator('.sheet').count() >= 1 and 'msg ok' in pg.inner_html('#res'), pg.inner_text('#status'))
+        if SHOTS: pg.screenshot(path=f'{SHOTS}/web_{tag}.png', full_page=True)
+        with pg.expect_download() as dl: pg.click('[data-nc="0"]')
+        d = dl.value; nc = pathlib.Path(d.path()).read_text()
+        check(f'[{tag}] 下載 NC', d.suggested_filename.endswith('.NC') and 'M30' in nc and '(' not in nc and 'G28' not in nc, d.suggested_filename)
+        pg.click('[data-sim="0"]'); pg.wait_for_selector('#cv', timeout=30000); pg.click('#vm button[data-v="3"]'); pg.wait_for_timeout(300)
+        if SHOTS: pg.screenshot(path=f'{SHOTS}/web_{tag}_sim.png')
+        check(f'[{tag}] 模擬（2.5D）', pg.locator('#cv').count() == 1); pg.keyboard.press('Escape')
+        pg.fill('#fS', '1')
+        pg.wait_for_function("document.querySelector('#res').innerText.includes('⛔')", timeout=30000)
+        check(f'[{tag}] 間距 < 刀徑 擋下', '⛔' in pg.inner_text('#res'))
+        check(f'[{tag}] 畫面沒有錯誤', not errs, errs[:2])
+        pg.close()
+    b.close()
+srv.shutdown()
+print('WEB TEST:', 'ALL PASS' if ok_all else 'FAIL'); sys.exit(0 if ok_all else 1)

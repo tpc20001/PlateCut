@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0e1116">
+<title>PlateCut</title>
+<meta name="description" content="板材一鍵加工：STEP／DXF 拖進來，自動排版、出 NC">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="app.css?v={{VERSION}}">
+<link rel="stylesheet" href="web.css?v={{VERSION}}">
+</head>
+<body>
+<header id="top"><img src="icon-192.png" alt=""><b>PlateCut</b><small>V{{VERSION}}</small><span id="eng" class="pill">⏳ 載入中</span></header>
+<div id="wrap">
+  <aside id="left">
+    <div class="drop" id="drop"><b>📥 STEP／DXF 拖進來</b>或點這裡選檔案，可以一次很多個<input id="fi" type="file" accept=".step,.stp,.STEP,.STP,.dxf,.DXF" multiple hidden></div>
+    <div class="lhead" id="lhead" hidden><b>零件</b><span class="mut" id="pcount"></span><span style="flex:1"></span><button class="b sm" id="addMore">📥 加檔</button><button class="b sm" id="clrAll" title="全部清除">🗑</button></div>
+    <div id="parts" class="parts"></div>
+  </aside>
+  <main id="right">
+    <div class="card" id="set"></div>
+    <div id="status"></div>
+    <div id="res"></div>
+  </main>
+</div>
+<div id="modal" hidden><div class="mbox" id="mbox"></div></div>
+<div id="toast"></div>
+<script>window.PC_VERSION = '{{VERSION}}';</script>
+<script src="shared.js?v={{VERSION}}"></script>
+<script src="web.js?v={{VERSION}}"></script>
+</body>
+</html>

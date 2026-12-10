@@ -12,7 +12,8 @@ import os, re, sys, json, time, hmac, hashlib, threading, shutil, subprocess, tr
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 
-import step2d, dxf2d, job, cam, icons, sim, upd
+import step2d, dxf2d, job, cam, icons, sim, upd, core_api
+from core_api import ascii_stem
 
 HERE = Path(__file__).resolve().parent
 NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
@@ -47,11 +48,6 @@ def unique_path(folder, name):
         q = folder / f'{base}-{i:02d}{ext}'
         if not q.exists(): return q
     return folder / f'{base}-{int(time.time())}{ext}'
-
-
-def ascii_stem(s, default='PART'):
-    s = re.sub(r'[^A-Za-z0-9_\-]+', '', os.path.splitext(os.path.basename(s or ''))[0])
-    return s[:40] or default
 
 
 # ------------------------------------------------------------------ Tailscale
@@ -167,10 +163,8 @@ class App:
     """伺服器需要的東西：設定、資料夾、版本、記錄."""
     def __init__(self, cfg, root, version, log):
         self.cfg, self.root, self.version, self.log = cfg, Path(root), version, log
-        self.parts = {}            # 上傳的零件：id → dict
-        self.files = {}            # 上傳的 STEP：id → (原始內容, 檔名主體, 檔名)
-        self.results = {}          # 算好的：id → 結果
-        self.dxf = {}              # DXF：fid → {'R': 區域, 'status': [...], 'stem', 'name'}
+        self.core = core_api.Session(log=log)   # 計算核心（網頁版也用同一份）
+        self.parts = self.core.parts; self.files = self.core.files; self.results = self.core.results; self.dxf = self.core.dxf
         self.peers_cache = (0, [])
         self.lock = threading.Lock()
         self.quit_cb = None; self.update_cb = None
@@ -263,7 +257,7 @@ class Handler(BaseHTTPRequestHandler):
             self.q = {k: v[0] for k, v in q.items()}
             # 公開的
             if p in ('/', '/index.html'): return self.static('ui.html')
-            if p in ('/app.js', '/app.css', '/sw.js'): return self.static(p[1:])
+            if p in ('/app.js', '/shared.js', '/app.css', '/sw.js'): return self.static(p[1:])
             if p == '/manifest.webmanifest': return self.manifest()
             if p in ('/icon-192.png', '/icon-512.png', '/apple-touch-icon.png', '/favicon.ico'):
                 size = 512 if '512' in p else 180 if 'apple' in p else 192
@@ -337,126 +331,39 @@ def api_state(h):
 
 def api_step(h):
     raw = h.body(); name = urllib.parse.unquote(h.headers.get('x-filename') or 'part.step')
-    if not raw: return h.j({'ok': False, 'message': '空的檔案'})
-    stem = os.path.splitext(os.path.basename(name))[0]
-    if name.lower().endswith('.dxf'): return _dxf_load(h, raw, stem, name)
-    try:
-        parts = step2d.load_step(raw, stem)
-    except Exception as ex:
-        h.A.log('STEP 讀取失敗：' + traceback.format_exc())
-        return h.j({'ok': False, 'message': f'讀不懂這個 STEP（{type(ex).__name__}: {ex}）'})
-    if not parts: return h.j({'ok': False, 'message': '這個檔案裡找不到板件（實體）'})
-    fid = os.urandom(6).hex(); h.A.files[fid] = (raw, stem, name)
-    out = [_part_view(h.A, p, fid, name) for p in parts]
-    h.A.log(f'讀入 {name}：{len(out)} 個零件')
-    return h.j({'ok': True, 'parts': out})
+    return h.j(h.A.core.load(name, raw))
 
 
 def _dxf_load(h, raw, stem, name):
-    try:
-        R = dxf2d.load(raw)
-    except Exception as ex:
-        h.A.log('DXF 讀取失敗：' + traceback.format_exc())
-        return h.j({'ok': False, 'message': f'讀不懂這個 DXF（{ex}）'})
-    st = dxf2d.default_status(R)
-    fid = os.urandom(6).hex(); h.A.dxf[fid] = {'R': R, 'status': st, 'stem': stem, 'name': name}
-    parts = dxf2d.build(R, st, stem)
-    if not parts: return h.j({'ok': False, 'message': '這個 DXF 找不到零件（區域都是空的）'})
-    h.A.log(f'讀入 DXF {name}：{len(R.faces)} 個區域、{len(parts)} 個零件')
-    return h.j({'ok': True, 'parts': [_part_view(h.A, p, fid, name) for p in parts], 'dxf': fid})
+    return h.j(h.A.core.load(name if name.lower().endswith('.dxf') else stem + '.dxf', raw))
 
 
 def api_dxf_get(h):
-    D = h.A.dxf.get(h.q.get('fid', ''))
-    if not D: return h.j({'ok': False, 'message': 'DXF 資料過期了，請重新拖一次'})
-    return h.j(dict(dxf2d.view(D['R'], D['status']), ok=True, name=D['name']))
+    return h.j(h.A.core.dxf_view(h.q.get('fid', '')))
 
 
 def api_dxf_set(h):
-    d = h.jbody(); D = h.A.dxf.get(d.get('fid', ''))
-    if not D: return h.j({'ok': False, 'message': 'DXF 資料過期了，請重新拖一次'})
-    st = list(d.get('status') or [])
-    if len(st) != len(D['R'].faces): return h.j({'ok': False, 'message': '區域數量不對'})
-    clean = []
-    for v in st:
-        if v in ('keep', 'hole'): clean.append(v); continue
-        try: x = float(v)
-        except (TypeError, ValueError): return h.j({'ok': False, 'message': f'挖槽深度看不懂：{v}'})
-        if not 0 < x < 100: return h.j({'ok': False, 'message': '挖槽深度要大於 0'})
-        clean.append(round(x, 4))
-    parts = dxf2d.build(D['R'], clean, D['stem'])
-    if not parts: return h.j({'ok': False, 'message': '全部都挖穿了，沒有零件'})
-    D['status'] = clean
-    return h.j({'ok': True, 'parts': [_part_view(h.A, p, d['fid'], D['name']) for p in parts]})
+    d = h.jbody(); return h.j(h.A.core.dxf_set(d.get('fid', ''), d.get('status')))
 
 
 def _part_view(A, p, fid, name, pid=None):
-    pid = pid or os.urandom(6).hex(); d = p.to_json(); d['file'] = name; d['ascii'] = ascii_stem(name); d['fid'] = fid; d['solid'] = p.solid
-    A.parts[pid] = d
-    return {'id': pid, 'name': d['name'], 'file': name, 'thickness': d['thickness'], 'fid': fid, 'dxf': bool(getattr(p, 'dxf', False)), 'solid': p.solid, 'bbox': d['bbox'], 'warnings': d['warnings'],
-            'ask': d['ask'], 'axes': d['axes'], 'flipped': d['flipped'], 'axis': d.get('axis', 0),
-            'pockets': [pk['depth'] for pk in d['pockets']], 'holes': max(0, len(d['through']) - 1),
-            'outline': [step2d.loop_poly(lp, 8) for lp in d['through']],
-            'pocket_outline': [step2d.loop_poly(lp, 8) for pk in d['pockets'] for lp in pk['loops']],
-            'pocket_loops': [{'depth': pk['depth'], 'polys': [step2d.loop_poly(lp, 8) for lp in pk['loops']]} for pk in d['pockets']]}
+    return A.core.part_view(p, fid, name, pid)
 
 
 def api_orient(h):
     """使用者自己選底面：翻面、換板厚方向."""
-    d = h.jbody(); p = h.A.parts.get(d.get('id'))
-    if not p or p['fid'] not in h.A.files: return h.j({'ok': False, 'message': '零件資料過期了，請重新拖一次 STEP'})
-    raw, stem, name = h.A.files[p['fid']]
-    ax = int(d.get('axis', 0)); fl = bool(d.get('flip', False))
-    parts = step2d.load_step(raw, stem, {p['solid']: (ax, fl)})
-    np_ = next((x for x in parts if x.solid == p['solid']), None)
-    if not np_: return h.j({'ok': False, 'message': '這個方向找不到板件'})
-    v = _part_view(h.A, np_, p['fid'], name, d.get('id')); h.A.parts[d['id']]['axis'] = ax; v['axis'] = ax
-    return h.j({'ok': True, 'part': v})
+    d = h.jbody(); return h.j(h.A.core.orient(d.get('id'), d.get('axis', 0), d.get('flip', False)))
 
 
 def api_run(h):
     A = h.A; d = h.jbody(); cfg = A.cfg
-    items = d.get('parts') or []
-    parts = []
-    for it in items:
-        p = A.parts.get(it.get('id'))
-        if not p: return h.j({'ok': False, 'message': '零件資料過期了，請重新拖一次 STEP'})
-        p = dict(p); p['qty'] = max(0, int(it.get('qty', 1))); parts.append(p)
-    try:
-        sh = {'L': float(d['sheet']['L']), 'W': float(d['sheet']['W']), 'T': float(d['sheet']['T'])}
-    except Exception:
-        return h.j({'ok': False, 'message': '板材的長、寬、厚都要填'})
-    if min(sh.values()) <= 0: return h.j({'ok': False, 'message': '板材的長、寬、厚都要大於 0'})
     tool = cfg.tool(d.get('tool')); mat_name = d.get('mat') or '電木'
     mat = cfg.preset(tool['id'], mat_name); mat.update({k: float(v) for k, v in (d.get('mat_override') or {}).items() if k in ('rpm', 'feed', 'plunge', 'step')})
     st = dict(cfg.get('cam')); st['spacing'] = float(d.get('spacing', 3)); st['margin'] = float(d.get('margin', 3)); st['allow_rotate'] = bool(d.get('allow_rotate', True))
     sets = max(1, int(d.get('sets', 1)))
     cfg.upd('last', tool=tool['id'], mat=mat_name, spacing=st['spacing'], margin=st['margin'], allow_rotate=st['allow_rotate'], sets=sets)
     trim = d.get('trim') or {'mode': 'none'}
-    r = job.run(parts, sh, tool, mat, st, sets=sets, trim=trim)
-    # 先不存檔：NC 放在記憶體，按「💾 存檔」／傳到隨身碟／傳到裝置才寫進 NC輸出（試排版、模擬不會產生一堆檔案）
-    stems = sorted({p['ascii'] for p in parts if p['qty'] > 0})
-    base = stems[0] if len(stems) == 1 else 'MIX'
-    ncs = []
-    for s in r['sheets']:
-        if len(stems) == 1: core = f'{base}_x{s["count"]}'
-        else:       # 多種零件：零件名_x數量 接起來（例：BM0101_x10_BM0102_x5）
-            cnt = {}
-            for pr in s['parts']:
-                k = ascii_stem(parts[pr['id']]['name']); cnt[k] = cnt.get(k, 0) + 1
-            items = [f'{k}_x{n}' for k, n in sorted(cnt.items())]
-            core = '_'.join(items)
-            if len(core) > 90: core = '_'.join(items[:3]) + f'_MORE{len(items) - 3}'
-        nm = core + (f'_S{s["index"]}' if len(r['sheets']) > 1 else '') + '.NC'
-        if s['stats']['problems']:
-            nm = nm.replace('.NC', '_CHECK.NC')
-        s['file'] = nm; s['saved'] = None; ncs.append(s['nc'])
-        s['nc_head'] = '\n'.join(s['nc'].splitlines()[:14]); s['nc_lines'] = s['nc'].count('\n')
-        del s['nc']
-    rid = os.urandom(6).hex(); A.results[rid] = {'r': r, 'nc': ncs, 't': time.time()}
-    for k in sorted(A.results, key=lambda k: A.results[k].get('t', 0))[:-30]: A.results.pop(k, None)   # 只留最近 30 次
-    A.log(f'算刀路：{len(r["sheets"])} 片板，{sum(s["count"] for s in r["sheets"])} 個零件，{round(r["total_time_s"] / 60, 1)} 分鐘（還沒存檔）')
-    return h.j({'ok': True, 'id': rid, 'result': r, 'tool': tool, 'mat': mat, 'mat_name': mat_name, 'sheet': sh})
+    return h.j(dict(A.core.run(d.get('parts'), d.get('sheet') or {}, tool, mat, st, sets=sets, trim=trim), mat_name=mat_name))
 
 
 def api_settings(h):
