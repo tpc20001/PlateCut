@@ -29,7 +29,7 @@
 - [x] 21. Actions 截圖（電腦寬度、手機寬度）存成 artifact
 - [ ] 22. 網址：比照 PlateNest（組織 PlateNest → platenest.github.io），請使用者建組織 **PlateCut** 和公開倉庫 **PlateCut.github.io** → https://platecut.github.io/
 - [ ] 23. 發佈流程：make_web → 推到 PlateCut.github.io 的 main（commit 用組織名，不留帳號）
-- [ ] 24. 組織還沒建好前：先把網站做好、測好，等使用者建好再推
+- [x] 24. 組織還沒建好前：先把網站做好、測好，等使用者建好再推
 - [x] 25. README／docs：網頁版怎麼發佈、怎麼測
 
 ## B. 匯入（左邊欄位）
@@ -159,7 +159,7 @@
 - [x] 129. 推到 tpc20001/PlateCut（電腦版照常發 Release）
 - [ ] 130. 請使用者建組織 PlateCut＋倉庫 PlateCut.github.io（Public）、開 Pages（main 根目錄）
 - [ ] 131. 推網站、確認網址能開
-- [ ] 132. 交接文件更新到專案
+- [x] 132. 交接文件更新到專案
 
 ## M. 之後（先記著，不做）
 - [ ] 133. 真實外形排版／互扣（參考 PlateNest）
