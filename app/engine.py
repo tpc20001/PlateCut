@@ -30,6 +30,7 @@ def _run(d):
     st = dict(cfgmod.DEFAULTS['cam']); st.update({k: v for k, v in (d.get('cam') or {}).items() if k in st})
     st['spacing'] = float(d.get('spacing', 3)); st['margin'] = float(d.get('margin', 3)); st['allow_rotate'] = bool(d.get('allow_rotate', True))
     st['interlock'] = bool(d.get('interlock', (d.get('cam') or {}).get('interlock', True)))
+    st['free_rot'] = bool(d.get('free_rot', False))           # 自由旋轉：每個零件先轉到外框最小的角度
     r = S.run(d.get('parts'), d.get('sheet') or {}, tool, mat, st, sets=d.get('sets', 1), trim=d.get('trim') or {'mode': 'auto'})
     if r.get('ok'): r['mat_name'] = d.get('mat_name', '')
     return r
@@ -57,5 +58,6 @@ def call(cmd, arg='{}', raw=None):
             r = {'ok': True, 'sim': dict(core_api.simulate(text, d.get('rapid', 5000), d.get('tools') or cfgmod.DEFAULT_TOOLS), name=name)}
         else: r = {'ok': False, 'message': f'不認得的指令：{cmd}'}
     except Exception as ex:
-        r = {'ok': False, 'message': f'程式出錯了（{type(ex).__name__}: {ex}）', 'trace': traceback.format_exc()[-1500:]}
+        tb = traceback.extract_tb(ex.__traceback__); at = f'{tb[-1].filename.rsplit("/", 1)[-1]}:{tb[-1].lineno}' if tb else ''
+        r = {'ok': False, 'message': f'程式出錯了（{type(ex).__name__}: {ex}，{at}）', 'trace': traceback.format_exc()[-1500:]}
     return json.dumps(r, ensure_ascii=False, separators=(',', ':'))

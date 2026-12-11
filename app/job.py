@@ -1,5 +1,5 @@
 """一次工作：零件（含數量、套數）＋板材＋刀具＋材料參數 → 每片板的排版、刀路、NC、時間."""
-import math
+import math, re
 import cam, geom, nest2
 
 
@@ -13,7 +13,14 @@ def run(parts, sheet, tool, mat, st, sets=1, trim=None):
         prep = cam.prepare_part(p, tool['dia'])
         prep['id'] = i; prep['name'] = p['name']; prep['thickness'] = p['thickness']
         preps.append(prep)
-        for w in prep['warnings']: out['warnings'].append(f'{p["name"]}：{w}')
+        sharp = fine = 0
+        for w in prep['warnings']:
+            m = re.search(r'ℹ (\d+) 個內角是尖角', w)
+            if m: sharp += int(m.group(1)); rr = re.search(r'R([\d.]+)', w); continue
+            if '補正改用細小直線段' in w: fine += 1; continue
+            out['warnings'].append(f'{p["name"]}：{w}')
+        if fine: out['warnings'].append(f'ℹ {p["name"]}：{fine} 圈形狀比較複雜，補正改用細小直線段算')
+        if sharp: out['warnings'].append(f'ℹ {p["name"]}：{sharp} 個內角是尖角或 R 比刀小 → 自動讓刀，留下刀的圓角{" R" + rr.group(1) if rr else ""}，不會切到外形')
     if st['spacing'] < tool['dia']:
         out['warnings'].append(f'⛔ 零件間距 {st["spacing"]:g} 比刀徑 {tool["dia"]:g} 還小，切外框會削到旁邊的零件 → 已經自動改成 {round(tool["dia"] + 0.3, 2):g}')
         st['spacing'] = round(tool['dia'] + 0.3, 2)

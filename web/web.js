@@ -81,7 +81,7 @@ function loadForm(d) {
   S.cfg = { tools: LS.get('tools', d.tools), materials: d.materials, presets: Object.assign({}, d.presets, LS.get('presets', {})), cam: d.cam };
   return f;
 }
-function saveForm() { const f = S.form; LS.set('form', { L: f.L, W: f.W, margin: f.margin, spacing: f.spacing, tool: f.tool, mat: f.mat, trim: f.trim }) }
+function saveForm() { const f = S.form; LS.set('form', { L: f.L, W: f.W, margin: f.margin, spacing: f.spacing, tool: f.tool, mat: f.mat, trim: f.trim, rot: f.rot }) }
 function curTool() { return S.cfg.tools.find(t => t.id === S.form.tool) || S.cfg.tools[0] }
 function curMat() { return Object.assign({}, S.cfg.presets[`${curTool().id}|${S.form.mat}`] || { rpm: 24000, feed: 600, plunge: 200, step: 0.5 }, S.form.matOv || {}) }
 
@@ -104,9 +104,9 @@ function drawSet() {
       ${[['rpm', '轉速 S'], ['feed', '進給 F'], ['plunge', '下刀 F'], ['step', '每層 ≤']].map(([k, n]) => `<label class="f">${n}<input id="m_${k}" class="lk" data-lg="m" readonly inputmode="decimal" value="${m[k]}"></label>`).join('')}
     </div>
     ${S.cfg.presets[`${tl.id}|${f.mat}`] ? '' : `<div class="msg w" style="margin-top:8px">這支刀＋${esc(f.mat)}還沒有參數：按 🔒 解鎖、填好，再按 💾 存成預設</div>`}
-    <div class="sec">裁板</div>
-    <div class="row"><div class="seg" id="fTrim"><button data-t="none" class="${f.trim === 'none' ? 'on' : ''}">不裁</button><button data-t="auto" class="${f.trim !== 'none' ? 'on' : ''}">✂ L 形</button></div>
-      <span class="mut" style="font-size:12.5px">沿零件陣列上緣走到邊，再垂直往下</span></div>`;
+    <div class="sec">裁板／旋轉</div>
+    <div class="row"><button class="b acc${S.dirty || !S.res ? ' go' : ''}" id="goNC">⚙ 生成 NC</button><div class="seg" id="fTrim"><button data-t="none" class="${f.trim === 'none' ? 'on' : ''}">不裁</button><button data-t="auto" class="${f.trim !== 'none' ? 'on' : ''}">✂ L 形</button></div>
+      <div class="seg" id="fRot"><button data-r="free" class="${f.rot !== '90' ? 'on' : ''}">⟳ 自由旋轉（盡量塞）</button><button data-r="90" class="${f.rot === '90' ? 'on' : ''}">只轉 90°</button></div></div>`;
   const bind = (id, k, isNum = true) => { const e = $('#' + id); e.oninput = () => { f[k] = e.value; mark(); saveForm(); schedule() } };
   bind('fL', 'L'); bind('fW', 'W'); bind('fT', 'T'); bind('fM', 'margin'); bind('fS', 'spacing');
   $('#fN').oninput = e => { f.sets = Math.max(1, parseInt(e.target.value) || 1); schedule() };
@@ -115,6 +115,8 @@ function drawSet() {
   for (const k of ['rpm', 'feed', 'plunge', 'step']) $('#m_' + k).oninput = e => { const first = !f.matOv; f.matOv = Object.assign(f.matOv || {}, { [k]: num(e.target.value) }); schedule(); if (first) { drawSet(); lockSet('m', false); const i = $('#m_' + k); i.focus(); i.setSelectionRange(99, 99) } };
   if ($('#savePre')) $('#savePre').onclick = () => { const m = curMat(); if (Object.values(m).some(v => !(v > 0))) return toast('參數要大於 0');
     const key = `${curTool().id}|${f.mat}`, mine = LS.get('presets', {}); mine[key] = m; LS.set('presets', mine); S.cfg.presets[key] = m; f.matOv = null; drawSet(); toast(`💾 ${key} 存成預設（這個瀏覽器）`) };
+  $('#goNC').onclick = () => run();
+  $$('#fRot button').forEach(b => b.onclick = () => { f.rot = b.dataset.r; saveForm(); drawSet(); schedule() });
   $$('#fTrim button').forEach(b => b.onclick = () => { f.trim = b.dataset.t; saveForm(); drawSet(); schedule() });
   // 🔒 參數、板厚預設鎖住：按 🔒、右鍵、點兩下才解鎖
   const lockSet = (g, lock) => { $$(`input.lk[data-lg="${g}"]`).forEach(i => i.readOnly = lock); $$(`.lkb[data-lg="${g}"]`).forEach(b => b.textContent = lock ? '🔒' : '🔓') };
@@ -203,14 +205,13 @@ function drawParts() {
     const [x0, y0, x1, y1] = p.bbox;
     return `<div class="pcard"><div class="pv" data-ed="${i}" title="${p.dxf ? '🎯 選區域' : '🧊 換底面'}">${outlineSvg(p, 240, 120)}</div>
       <div class="body"><div class="nm"><b title="${esc(p.name)}">${esc(p.name)}</b><button class="b sm" data-ed="${i}">${p.dxf ? '🎯 區域' : '🧊 底面'}</button><button class="b sm" data-rm="${i}" title="拿掉">✕</button></div>
-      <small>${(x1 - x0).toFixed(2)} × ${(y1 - y0).toFixed(2)}　厚 ${p.thickness > 0 ? p.thickness : '＝板材'}　孔 ${p.holes}${p.pockets.length ? '　槽 ' + p.pockets.map(d => '-' + d).join('、') : ''}</small>
+      <small>${(x1 - x0).toFixed(2)} × ${(y1 - y0).toFixed(2)}　厚 ${p.thickness > 0 ? p.thickness : '＝板材'}　孔 ${p.holes}${p.pockets.length ? '　槽 ' + pkSum(p.pockets) : ''}</small>
       ${(p.ask || []).map(w => `<span class="pill w">❓ ${esc(w)}</span>`).join('')}${(p.warnings || []).filter(w => !w.startsWith('ℹ')).map(w => `<span class="pill w">${esc(w)}</span>`).join('')}
       <div class="ctl"><span class="qty"><button data-dq="${i}" data-d="-1">−</button><input data-q="${i}" inputmode="numeric" value="${p.qty}"><button data-dq="${i}" data-d="1">＋</button></span><span class="mut" style="font-size:12px">每套</span>
-      <label class="ck" title="轉 180° 不影響紋路方向，一律可以"><input type="checkbox" data-rot="${i}" ${p.rot90 !== false ? 'checked' : ''}>可轉 90°</label></div></div></div>` }).join('');
+</div></div></div>` }).join('');
   $$('[data-q]', box).forEach(e => e.oninput = () => { S.parts[+e.dataset.q].qty = Math.max(0, parseInt(e.value) || 0); drawCount(); schedule() });
   $$('[data-q]', box).forEach(e => e.onwheel = ev => { ev.preventDefault(); const p = S.parts[+e.dataset.q]; p.qty = Math.max(0, p.qty + (ev.deltaY < 0 ? 1 : -1)); e.value = p.qty; drawCount(); schedule() });
   $$('[data-dq]', box).forEach(e => e.onclick = () => { const p = S.parts[+e.dataset.dq]; p.qty = Math.max(0, p.qty + +e.dataset.d); $(`[data-q="${e.dataset.dq}"]`).value = p.qty; drawCount(); schedule() });
-  $$('[data-rot]', box).forEach(e => e.onchange = () => { S.parts[+e.dataset.rot].rot90 = e.checked; schedule() });
   $$('[data-rm]', box).forEach(e => e.onclick = () => { const p = S.parts.splice(+e.dataset.rm, 1)[0]; const A = p && S.asm.find(A => A.parts.includes(p));
     if (A) A.sel[p.id] = Object.assign(A.sel[p.id] || {}, { on: false }); else if (p && !p.err) ENG.call('remove', { ids: [p.id] }); drawParts() });
   $$('[data-asm]', box).forEach(e => e.onclick = () => asmView(S.asm[+e.dataset.asm], asmApply));
@@ -221,24 +222,25 @@ function drawCount() { const ok = S.parts.filter(p => !p.err && !p.busy); $('#pc
 
 /* ------------------------------------------------------------ 自動排版＋出 NC（結果先放記憶體，按下載才給檔） */
 let schedT = 0, runN = 0;
-function schedule() { clearTimeout(schedT); schedT = setTimeout(run, 450) }
+/* 不自動算：有改東西就標「要重算」，按 ⚙ 生成 NC 才跑 */
+function schedule() { S.dirty = true; const b = $('#goNC'); if (b) b.classList.add('go'); const r = $('#res'); if (S.res && r) { r.classList.add('stale'); status('設定或零件有改 → 按「⚙ 生成 NC」重算') } }
 async function run() {
-  if (!S.form) return schedule();      // 計算核心還在載入
+  if (!S.form) return;                 // 計算核心還在載入
   const f = S.form, ok = S.parts.filter(p => !p.err && !p.busy && p.qty > 0);
   if (!ok.length) { S.res = null; $('#res').innerHTML = S.parts.length ? '' : intro(); status(''); return }
   const L = num(f.L), W = num(f.W), T = num(f.T);
-  if (!(L > 0 && W > 0 && T > 0)) { status('填好板材的長、寬、厚就會自動排版'); $('#res').innerHTML = ''; return }
+  if (!(L > 0 && W > 0 && T > 0)) { status('填好板材的長、寬、厚'); $('#res').innerHTML = ''; return }
   const tl = curTool(); let sp = num(f.spacing);
   const my = ++runN, t0 = Date.now(); status('⏳ 排版、算刀路中…');
-  const j = await ENG.call('run', { parts: ok.map(p => ({ id: p.id, qty: p.qty, rot90: p.rot90 !== false })), sheet: { L, W, T }, tool: tl.id, tools: S.cfg.tools, mat: curMat(), mat_name: f.mat,
-    cam: S.cfg.cam, spacing: isFinite(sp) ? sp : 3, margin: num(f.margin) || 0, sets: f.sets, trim: { mode: f.trim === 'none' ? 'none' : 'auto' } });
+  const j = await ENG.call('run', { parts: ok.map(p => ({ id: p.id, qty: p.qty, rot90: true })), sheet: { L, W, T }, tool: tl.id, tools: S.cfg.tools, mat: curMat(), mat_name: f.mat,
+    cam: S.cfg.cam, spacing: isFinite(sp) ? sp : 3, margin: num(f.margin) || 0, sets: f.sets, free_rot: f.rot !== '90', trim: { mode: f.trim === 'none' ? 'none' : 'auto' } });
   if (my !== runN) return;
   if (!j.ok) { status(''); $('#res').innerHTML = `<div class="msg e">❌ ${esc(j.message)}</div>`; return }
-  const first = !S.res; S.res = j; drawRes(); status(`✅ ${((Date.now() - t0) / 1000).toFixed(1)} 秒算好`);
+  const first = !S.res; S.res = j; S.dirty = false; $('#res').classList.remove('stale'); const gb = $('#goNC'); if (gb) gb.classList.remove('go'); drawRes(); status(`✅ ${((Date.now() - t0) / 1000).toFixed(1)} 秒算好`);
   if (first && innerWidth < 860) setTimeout(() => $('#status').scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);   // 手機：第一次算好捲到結果
 }
 function status(t) { $('#status').textContent = t }
-function intro() { return `<div class="card mut" style="font-size:13.5px;line-height:1.8"><b style="color:var(--tx2)">怎麼用</b><br>1. 把 SolidWorks 轉出的 STEP（或 DXF）拖到左邊，可以一次很多個<br>2. 填板材長、寬（厚度會自動帶）<br>3. 自動排版、算刀路 → 看模擬 → 下載 NC＋JPG<br><span style="font-size:12px">檔案不會上傳，全部在這台裝置上算。</span></div>` }
+function intro() { return `<div class="card mut" style="font-size:13.5px;line-height:1.8"><b style="color:var(--tx2)">怎麼用</b><br>1. 把 SolidWorks 轉出的 STEP（或 DXF）拖到左邊，可以一次很多個<br>2. 填板材長、寬（厚度會自動帶）<br>3. 按「⚙ 生成 NC」排版、算刀路 → 看模擬 → 下載 NC＋JPG<br><span style="font-size:12px">檔案不會上傳，全部在這台裝置上算。</span></div>` }
 
 function drawRes() {
   const j = S.res, r = j.result, box = $('#res');
@@ -247,7 +249,8 @@ function drawRes() {
       ${r.sheets.length > 1 ? '<span style="flex:1"></span><button class="b acc" id="dlAll">⬇ 全部下載（NC＋JPG）</button>' : ''}</div>
     ${r.unfit ? `<div class="msg w">⚠ 有 ${r.unfit} 個零件比板子還大，放不下</div>` : ''}
     ${r.cap && r.sheets.length === 1 && total < r.cap ? `<div class="msg i">💡 這片還能多放 ${r.cap - total} 個 <button class="b sm" id="fillCap">改成 ${r.cap} 個</button></div>` : ''}
-    ${r.warnings.map(w => `<div class="msg ${w.startsWith('⛔') ? 'e' : /：?ℹ/.test(w) ? 'i' : 'w'}">${esc(w)}</div>`).join('')}${r.suggest ? `<div class="msg i">💡 每層上限 ${j.mat.step} → 分 ${r.suggest.now_layers} 刀（每刀 ${r.suggest.now_each}）。改成 <b>${r.suggest.new_step}</b> → 只要 ${r.suggest.new_layers} 刀，切削時間少約 ${r.suggest.saving_pct}%（每層變深，建議進給降到約 ${r.suggest.feed_hint}）。 <button class="b sm" id="sugGo">改用 ${r.suggest.new_step} 重算</button></div>` : ''}
+    ${(() => { const info = r.warnings.filter(w => /^ℹ|^【[^】]*】ℹ/.test(w) && !/不同板厚分開排|排法/.test(w)), main = r.warnings.filter(w => !info.includes(w));
+      return main.map(w => `<div class="msg ${w.startsWith('⛔') ? 'e' : /：?ℹ/.test(w) ? 'i' : 'w'}">${esc(w)}</div>`).join('') + (info.length ? `<details class="info"><summary class="mut">ℹ 其他提示（${info.length}）</summary>${info.map(w => `<div class="msg i">${esc(w)}</div>`).join('')}</details>` : '') })()}${r.suggest ? `<div class="msg i">💡 每層上限 ${j.mat.step} → 分 ${r.suggest.now_layers} 刀（每刀 ${r.suggest.now_each}）。改成 <b>${r.suggest.new_step}</b> → 只要 ${r.suggest.new_layers} 刀，切削時間少約 ${r.suggest.saving_pct}%（每層變深，建議進給降到約 ${r.suggest.feed_hint}）。 <button class="b sm" id="sugGo">改用 ${r.suggest.new_step} 重算</button></div>` : ''}
     ${probs.map(p => `<div class="msg e">❌ ${esc(p)}（檔名加了 _CHECK，先不要上機）</div>`).join('')}
     ${!probs.length && r.sheets.length ? '<div class="msg ok">✅ 檢查過：每一圈都有回到起點、圓弧都對、結尾 Z25／M5／M30、沒有中文和 G28</div>' : ''}
     <div class="tips">上機：校平台面後，零點往上扣「板厚＋布膠 0.3」（2 mm 板扣 2.3）。空跑：刀夾著，零點再多扣 20。</div></div>`;
@@ -268,9 +271,9 @@ function drawRes() {
   $$('[data-dl]', box).forEach(b => b.onclick = () => download(+b.dataset.dl, true));
   $$('[data-nc]', box).forEach(b => b.onclick = () => download(+b.dataset.nc, false));
   if ($('#dlAll')) $('#dlAll').onclick = downloadAll;
-  if ($('#sugGo')) $('#sugGo').onclick = () => { S.form.matOv = Object.assign(S.form.matOv || {}, { step: r.suggest.new_step, feed: r.suggest.feed_hint }); drawSet(); schedule() };
+  if ($('#sugGo')) $('#sugGo').onclick = () => { S.form.matOv = Object.assign(S.form.matOv || {}, { step: r.suggest.new_step, feed: r.suggest.feed_hint }); drawSet(); run() };
   if ($('#fillCap')) $('#fillCap').onclick = () => { const ok = S.parts.filter(p => !p.err && !p.busy && p.qty > 0); if (ok.length !== 1) return;
-    ok[0].qty = Math.floor(r.cap / Math.max(1, S.form.sets)); drawParts() };
+    ok[0].qty = Math.floor(r.cap / Math.max(1, S.form.sets)); drawParts(); run() };
 }
 
 /* ------------------------------------------------------------ 下載 */
@@ -314,7 +317,8 @@ function makeZip(files) {   // 不壓縮的 zip（檔名英數字）
 /* ------------------------------------------------------------ 啟動 */
 async function boot() {
   const drop = $('#drop'), fi = $('#fi');
-  drop.onclick = () => fi.click(); $('#addMore').onclick = () => fi.click();
+  drop.onclick = () => fi.click(); $('#impBtn').onclick = () => fi.click();
+  $('#demoBtn').onclick = async () => { const b = $('#demoBtn'); b.disabled = true; try { const r = await fetch('demo/AO01A-20250106.STEP'); if (!r.ok) throw new Error(r.status); await addFiles([new File([await r.blob()], 'AO01A-20250106.STEP')]) } catch (e) { toast('❌ 測試檔讀不到') } b.disabled = false };
   fi.onchange = () => { addFiles(fi.files); fi.value = '' };
   $('#clrAll').onclick = () => { if (!confirm('全部零件清掉？')) return; ENG.call('remove', { ids: S.parts.filter(p => !p.err).map(p => p.id).concat(S.asm.flatMap(A => A.parts.map(p => p.id))) }); S.parts = []; S.asm = []; drawParts() };
   addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('hot') });

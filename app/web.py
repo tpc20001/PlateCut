@@ -360,7 +360,7 @@ def api_run(h):
     A = h.A; d = h.jbody(); cfg = A.cfg
     tool = cfg.tool(d.get('tool')); mat_name = d.get('mat') or '電木'
     mat = cfg.preset(tool['id'], mat_name); mat.update({k: float(v) for k, v in (d.get('mat_override') or {}).items() if k in ('rpm', 'feed', 'plunge', 'step')})
-    st = dict(cfg.get('cam')); st['spacing'] = float(d.get('spacing', 3)); st['margin'] = float(d.get('margin', 3)); st['allow_rotate'] = bool(d.get('allow_rotate', True))
+    st = dict(cfg.get('cam')); st['spacing'] = float(d.get('spacing', 3)); st['margin'] = float(d.get('margin', 3)); st['allow_rotate'] = bool(d.get('allow_rotate', True)); st['free_rot'] = bool(d.get('free_rot', False))
     sets = max(1, int(d.get('sets', 1)))
     cfg.upd('last', tool=tool['id'], mat=mat_name, spacing=st['spacing'], margin=st['margin'], allow_rotate=st['allow_rotate'], sets=sets)
     trim = d.get('trim') or {'mode': 'none'}

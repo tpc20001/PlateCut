@@ -59,4 +59,12 @@ sh = rg['result']['sheets'] if rg['ok'] else []
 check('不同板厚分開排、檔名加厚度', [(s['T'], s['file'], s['count']) for s in sh] == [(2.0, 'BM0101_x5_T2.NC', 5), (4.0, 'BM0102_x3_T4.NC', 3)], [(s.get('T'), s['file'], s['count']) for s in sh])
 z = [min(float(v) for v in __import__('re').findall(r'Z(-?[\d.]+)', E('nc', {'ref': f"{rg['id']}/{i}"})['nc'])) for i in range(len(sh))]
 check('每種板厚切到自己的深度', z == [-2.1, -4.1], z)
+# STEP 的整圓（一條邊就是一整圈）：圓盤外框＋圓孔要能出 NC
+import step2d, job as JOB
+n3 = (0, 0, 1.0); fr = ((0, 0, 0), (1.0, 0, 0), (0, 1.0, 0), n3)
+disc = {'name': 'DISC', 'thickness': 2.0, 'pockets': [], 'bbox': (-20, -20, 20, 20), 'warnings': [], 'qty': 4,
+        'through': [step2d._seg_to_2d(('C', (0, 0, 0), n3, 20.0, (20.0, 0, 0)), *fr), step2d._seg_to_2d(('C', (0, 0, 0), (0, 0, -1.0), 5.0, (5.0, 0, 0)), *fr)]}
+try: rd = JOB.run([disc], {'L': 400, 'W': 300, 'T': 2}, dft['tools'][0], mat, {'spacing': 3, 'margin': 3}); okd = rd['sheets'][0]['count'] == 4 and not rd['sheets'][0]['stats']['problems']
+except Exception as ex: okd = repr(ex)
+check('STEP 整圓（圓盤＋圓孔）', okd is True, okd)
 print('ENGINE TEST:', 'ALL PASS' if ok_all else 'FAIL'); sys.exit(0 if ok_all else 1)

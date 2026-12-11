@@ -260,6 +260,8 @@ class Extractor:
                     pts = self.sample_curve(gt, ga, p0, p1, same)
                     if not ori: pts = pts[::-1]
                     segs.append(('P', pts))
+            if len(segs) > 1:            # 起點＝終點的圓弧：只有一整圈自己一個迴圈才是整圓；跟別的邊在一起＝極短的小弧（0.000x mm）→ 拿掉
+                segs = [g for g in segs if g[0] != 'C'] or segs
             if not bound_ori: segs = self._reverse(segs)
             out.append((segs, bt == 'FACE_OUTER_BOUND'))
         return out
@@ -440,7 +442,7 @@ def _seg_to_2d(seg, O, u, v, n):
         return [('A', P(seg[1]), P(seg[2]), P(seg[3]), ccw)]
     if seg[0] == 'C':
         ccw = v_dot(seg[2], n) > 0
-        return [('C', P(seg[1]), seg[3], ccw)]
+        return [('C', P(seg[1]), seg[3], ccw, P(seg[4]))]          # 整圓：圓心、半徑、方向、起點
     pts = [P(p) for p in seg[1]]
     return [('L', a, b) for a, b in zip(pts, pts[1:]) if math.hypot(a[0] - b[0], a[1] - b[1]) > 1e-7]
 

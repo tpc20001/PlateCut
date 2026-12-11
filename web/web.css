@@ -64,3 +64,8 @@ details.steps summary{cursor:pointer;color:var(--sub);font-size:13px;margin:6px 
 #mbox .sheet svg{max-width:none;max-height:80vh}
 details.ag{border:1px solid #ffffff1a;border-radius:10px;padding:4px 8px;margin:6px 0}
 details.ag summary{cursor:pointer;padding:6px 2px;list-style-position:inside}
+#res.stale{opacity:.45;filter:grayscale(.6)}
+#goNC.go{animation:gp 1.6s ease-in-out infinite}
+@keyframes gp{50%{box-shadow:0 0 0 6px #e51e6344}}
+.ltop{display:flex;gap:8px;margin-bottom:10px}.ltop .b{flex:1}
+details.info{margin:6px 0}details.info summary{cursor:pointer;font-size:13px;padding:4px 2px}

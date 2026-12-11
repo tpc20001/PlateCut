@@ -54,6 +54,7 @@ function pWork() {
     <label class="f">長 X（mm）<input id="sL" inputmode="decimal" value="${esc(f.L)}" placeholder="例 300"></label>
     <label class="f">寬 Y（mm）<input id="sW" inputmode="decimal" value="${esc(f.W)}" placeholder="例 80"></label>
     <label class="f">厚（mm）<input id="sT" class="lk" data-lg="t" inputmode="decimal" value="${esc(f.T)}" placeholder="自動" ${f.T ? 'readonly' : ''}></label><button class="b sm lkb" data-lg="t" title="解鎖／鎖住板厚">${f.T ? '🔒' : '🔓'}</button>
+    <label class="ck"><input type="checkbox" id="sFree" ${f.free !== false ? 'checked' : ''}>⟳ 自由旋轉（盡量塞）</label>
     <span class="mut" style="font-size:12.5px">零點：左下角；Z0＝零件頂面</span></div></div>
   <div class="card"><h2>🔧 刀具與材料</h2><div class="row">
     <label class="f">刀具<select id="tool">${tools.map(t => `<option value="${esc(t.id)}" ${t.id === f.tool ? 'selected' : ''}>${esc(t.id)} ${esc(t.name)}（Ø${t.dia}）</option>`).join('')}</select></label>
@@ -79,6 +80,7 @@ function pWork() {
   drop.ondragover = e => { e.preventDefault(); drop.classList.add('hot') }; drop.ondragleave = () => drop.classList.remove('hot');
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove('hot'); upload([...e.dataTransfer.files]) };
   for (const [id, k] of [['sL', 'L'], ['sW', 'W'], ['sT', 'T'], ['sp', 'spacing'], ['mg', 'margin']]) $('#' + id).oninput = e => { f[k] = e.target.value; needMark() };
+  $('#sFree').onchange = e => { f.free = e.target.checked };
   $('#rot').onchange = e => f.rot = e.target.checked;
   $('#tool').onchange = e => { f.tool = e.target.value; f.ov = null; pWork() };
   $('#mat').onchange = e => { f.mat = e.target.value; f.ov = null; pWork() };
@@ -130,16 +132,14 @@ function drawParts() {
   const box = $('#parts'); if (!box) return;
   box.innerHTML = (S.asm.length ? `<div class="asmbar">${S.asm.map((A, i) => `<button class="b sm" data-asm="${i}">🧩 ${esc(A.name.replace(/\.(step|stp)$/i, ''))}：選零件／數量</button>`).join('')}</div>` : '') + S.parts.map((p, i) => { const [x0, y0, x1, y1] = p.bbox;
     return `<div class="part">${outlineSvg(p)}<div class="info"><b>${esc(p.name)}</b>
-    <small>${(x1 - x0).toFixed(2)} × ${(y1 - y0).toFixed(2)}，厚 ${p.thickness > 0 ? p.thickness : '＝板材'}　孔 ${p.holes}${p.pockets.length ? '　口袋 ' + p.pockets.map(d => '-' + d).join('、') : ''}${p.flipped ? '　（已翻面）' : ''}</small>
+    <small>${(x1 - x0).toFixed(2)} × ${(y1 - y0).toFixed(2)}，厚 ${p.thickness > 0 ? p.thickness : '＝板材'}　孔 ${p.holes}${p.pockets.length ? '　槽 ' + pkSum(p.pockets) : ''}${p.flipped ? '　（已翻面）' : ''}</small>
     ${(p.ask || []).map(w => `<span class="pill w">❓ ${esc(w)}</span>`).join('')}${(p.warnings || []).map(w => `<span class="pill ${w.startsWith('ℹ') ? '' : 'w'}">${esc(w)}</span>`).join('')}</div>
     ${p.dxf ? `<button class="b sm" data-dx="${i}" title="點區域：保留／挖穿／挖槽">🎯 選區域</button>` : `<button class="b sm" data-v3="${i}" title="3D 看方向、選底面">🧊 方向</button>`}
     <label class="f" style="align-items:center">每套<input class="q" data-q="${i}" inputmode="numeric" value="${p.qty}"></label>
-    <label class="ck" title="排版時這個零件可以轉 90°（轉 180° 不影響紋路方向，一律可以）"><input type="checkbox" data-rot="${i}" ${p.rot90 !== false ? 'checked' : ''}>轉 90°</label>
     <button class="b sm" data-rm="${i}" title="拿掉">✕</button></div>` }).join('') || (S.asm.length ? '' : '<p class="mut" style="margin:6px 2px 0">還沒有零件</p>');
   $$('[data-q]', box).forEach(e => e.oninput = () => { S.parts[+e.dataset.q].qty = Math.max(0, parseInt(e.value) || 0); setsRow() });
   $$('[data-rm]', box).forEach(e => e.onclick = () => { const p = S.parts.splice(+e.dataset.rm, 1)[0]; const A = p && S.asm.find(A => A.parts.includes(p)); if (A) A.sel[p.id] = Object.assign(A.sel[p.id] || {}, { on: false }); drawParts() });
   $$('[data-asm]', box).forEach(e => e.onclick = () => asmView(S.asm[+e.dataset.asm], asmApply));
-  $$('[data-rot]', box).forEach(e => e.onchange = () => { S.parts[+e.dataset.rot].rot90 = e.checked });
   $$('[data-v3]', box).forEach(e => e.onclick = () => view3d(S.parts[+e.dataset.v3]));
   $$('[data-dx]', box).forEach(e => e.onclick = () => dxfEdit(S.parts[+e.dataset.dx].fid));
   setsRow();
@@ -158,7 +158,7 @@ async function runJob(extra) {
   if (!(sheet.L > 0 && sheet.W > 0)) { needMark(); return toast('板材的長、寬要填') }
   const trim = { mode: S.trim };
   if (S.trim === 'manual') trim.paths = S.draw;
-  const body = { parts: S.parts.map(p => ({ id: p.id, qty: p.qty, rot90: p.rot90 !== false })), sets: f.sets, sheet, tool: f.tool, mat: f.mat, mat_override: readMatSafe(),
+  const body = { parts: S.parts.map(p => ({ id: p.id, qty: p.qty, rot90: true })), sets: f.sets, free_rot: f.free !== false, sheet, tool: f.tool, mat: f.mat, mat_override: readMatSafe(),
     spacing: num(f.spacing), margin: num(f.margin), allow_rotate: f.rot, trim };
   Object.assign(body, extra || {});
   const m = $('#runMsg'); if (m) m.textContent = '計算中…';

@@ -24,6 +24,8 @@ function bindViewBar(redraw) {
   $$('[data-sv]').forEach(b => b.onclick = () => { LS.set('sheetView', b.dataset.sv); redraw() });
   if ($('#svM')) $('#svM').onclick = () => { const [mx, my] = machine(); const t = prompt('機台大小 X × Y（mm）', `${mx} x ${my}`); if (!t) return; const n = t.split(/[^\d.]+/).map(Number).filter(v => v > 0); if (n.length >= 2) { LS.set('machine', [n[0], n[1]]); redraw() } };
 }
+/* 槽：同深度合在一起 → 「-1 ×6、-2 ×3」 */
+function pkSum(ds) { const m = new Map(); for (const d of ds || []) m.set(d, (m.get(d) || 0) + 1); return [...m].sort((a, b) => a[0] - b[0]).map(([d, n]) => `-${d}${n > 1 ? ' ×' + n : ''}`).join('、') }
 function sheetSvg(s, sh, mode) {
   const pad = 6, L = sh.L, W = sh.W; mode = mode || sheetView();
   let g = '';
@@ -293,7 +295,7 @@ function asmView(A, onOK) {
   const gsum = T => { const ps = A.parts.filter(p => p.thickness === T && sel[p.id].on); return `${ps.length} 種，一套 ${ps.reduce((a, p) => a + sel[p.id].qty, 0)} 片` };
   const list = () => Ts.map(T => `<details class="ag" data-gt="${T}" ${A.open[T] !== false ? 'open' : ''}><summary><b>${T > 0 ? T + ' mm' : '板厚＝板材'}</b>　<span class="mut" data-gs="${T}">${gsum(T)}</span></summary>` + A.parts.map((p, i) => p.thickness !== T ? '' : `<div class="arow${sel[p.id].on ? '' : ' off'}" data-ai="${i}">
       <input type="checkbox" class="ck" data-on="${i}" ${sel[p.id].on ? 'checked' : ''}><span class="sw" style="background:rgb(${PAL[i % PAL.length]})"></span>
-      <span class="an">${esc(p.name)}<small>${(p.bbox[2] - p.bbox[0]).toFixed(1)} × ${(p.bbox[3] - p.bbox[1]).toFixed(1)}${p.place ? `　組合件裡 ${p.place.length} 個` : ''}</small></span>
+      <span class="an">${esc(p.name)}<small>${(p.bbox[2] - p.bbox[0]).toFixed(1)} × ${(p.bbox[3] - p.bbox[1]).toFixed(1)}${p.place ? `　組合件裡 ${p.place.length} 個` : ''}${p.holes ? `　孔 ${p.holes}` : ''}${p.pockets && p.pockets.length ? `　槽 ${pkSum(p.pockets)}` : ''}</small></span>
       <span class="qty"><button data-aq="${i}" data-d="-1">−</button><input data-av="${i}" inputmode="numeric" value="${sel[p.id].qty}"><button data-aq="${i}" data-d="1">＋</button></span><button class="b sm" data-solo="${i}" title="單獨看這個零件">🔍</button></div>`).join('') + '</details>').join('');
   modal(`<h2>🧩 ${esc(A.name)}</h2>
     <div class="asm"><div class="a3"><canvas class="sim" id="c3" style="height:min(56vh,520px)"></canvas>

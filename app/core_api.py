@@ -4,7 +4,7 @@
   電腦版：web.py 的 API 呼叫這裡
   網頁版：瀏覽器裡的 Pyodide 呼叫這裡（engine.py）
 """
-import os, re, time, traceback
+import geom, os, re, time, traceback
 import step2d, dxf2d, job, sim
 
 
@@ -133,6 +133,7 @@ class Session:
             if not p: return {'ok': False, 'message': '零件資料過期了，請重新拖一次 STEP'}
             p = dict(p); p['qty'] = max(0, int(it.get('qty', 1)))
             if 'rot90' in it: p['rot90'] = bool(it['rot90'])          # 這個零件可不可以轉 90°（方框排版：0°＝180°）
+            if (st or {}).get('free_rot'): p = self._free_rot(it.get('id'), p)
             parts.append(p)
         try:
             sh = {'L': float(sheet['L']), 'W': float(sheet['W']), 'T': float(sheet['T'])}
@@ -159,6 +160,24 @@ class Session:
         for k in sorted(self.results, key=lambda k: self.results[k].get('t', 0))[:-self.keep]: self.results.pop(k, None)
         self.log(f'算刀路：{len(r["sheets"])} 片板，{sum(s["count"] for s in r["sheets"])} 個零件，{round(r["total_time_s"] / 60, 1)} 分鐘（還沒存檔）')
         return {'ok': True, 'id': rid, 'result': r, 'tool': tool, 'mat': mat, 'sheet': sh}
+
+    def _free_rot(self, pid, p):
+        """自由旋轉：轉到外框面積最小的角度（斜的零件轉正，比較好塞），再讓排版轉 90°."""
+        cache = self.__dict__.setdefault('_rotc', {})
+        pid = (pid, tuple(round(v, 3) for v in p['bbox']), len(p['through']))
+        if pid not in cache:
+            ang = 0.0
+            try:
+                outer = max((step2d.loop_poly(lp, 6) for lp in p['through']), key=lambda q: abs(step2d.poly_area(q)), default=[])
+                ang = geom.best_angle(outer)
+            except Exception: ang = 0.0
+            cache[pid] = round(ang, 3)
+        a = cache[pid]; p['rot90'] = True
+        if not a: return p
+        p['through'] = [geom.rotate_any(lp, a) for lp in p['through']]
+        p['pockets'] = [dict(pk, loops=[geom.rotate_any(lp, a) for lp in pk['loops']]) for pk in p.get('pockets') or []]
+        p['bbox'] = geom.exact_bbox(p['through'])
+        return p
 
     def _run_groups(self, groups, sh, tool, mat, st, sets, trim):
         """不同板厚＝不同板材：每種厚度各自排版、各自出 NC（檔名加 _T厚度），結果接在一起."""

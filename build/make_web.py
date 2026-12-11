@@ -26,6 +26,8 @@ def build(out):
             if f.suffix in ('.html', '.js', '.css', '.webmanifest'): b = b.replace(b'{{VERSION}}', ver.encode())
             (out / f.name).write_bytes(b)
     for n in ('shared.js', 'app.css'): shutil.copy(APP / n, out / n)
+    (out / 'demo').mkdir(exist_ok=True)
+    for f in (ROOT / 'tests' / 'demo').glob('*.STEP'): shutil.copy(f, out / 'demo' / f.name)      # 🧪 測試檔
     for n in PY: shutil.copy(APP / n, out / 'py' / n)
     sys.path.insert(0, str(APP)); import icons
     for s, n in ((192, 'icon-192.png'), (512, 'icon-512.png'), (180, 'apple-touch-icon.png')): (out / n).write_bytes(icons.png(s))

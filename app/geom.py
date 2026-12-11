@@ -129,6 +129,43 @@ def transform(loop, dx=0.0, dy=0.0, rot90=False):
     return out
 
 
+def rotate_any(loop, deg):
+    """任意角度旋轉（逆時針、繞原點）；圓弧方向不變."""
+    if not deg: return list(loop)
+    c, sn = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    P = lambda p: (round(p[0] * c - p[1] * sn, 6), round(p[0] * sn + p[1] * c, 6))
+    out = []
+    for s in loop:
+        if s[0] == 'L': out.append(('L', P(s[1]), P(s[2])))
+        elif s[0] == 'A': out.append(('A', P(s[1]), P(s[2]), P(s[3]), s[4]))
+        else: out.append(('C', P(s[1]), s[2], s[3], P(s[4])))
+    return out
+
+
+def best_angle(pts):
+    """外形點列 → 外框面積最小的轉角（0～90 度；凸包每條邊試一次）."""
+    P = sorted(set((round(x, 4), round(y, 4)) for x, y in pts))
+    if len(P) < 3: return 0.0
+    def half(seq):
+        h = []
+        for p in seq:
+            while len(h) >= 2 and (h[-1][0] - h[-2][0]) * (p[1] - h[-2][1]) - (h[-1][1] - h[-2][1]) * (p[0] - h[-2][0]) <= 0: h.pop()
+            h.append(p)
+        return h
+    H = half(P)[:-1] + half(P[::-1])[:-1]
+    def area(a):
+        c, s = math.cos(-a), math.sin(-a)
+        xs = [x * c - y * s for x, y in H]; ys = [x * s + y * c for x, y in H]
+        return (max(xs) - min(xs)) * (max(ys) - min(ys))
+    best, ba = area(0.0), 0.0
+    for i in range(len(H)):
+        (x0, y0), (x1, y1) = H[i], H[(i + 1) % len(H)]
+        a = math.atan2(y1 - y0, x1 - x0) % (math.pi / 2)
+        ar = area(a)
+        if ar < best * 0.97: best, ba = ar, a
+    return -math.degrees(ba) if ba else 0.0
+
+
 def exact_bbox(loops):
     """精確外框：圓弧經過 0°／90°／180°／270° 的點也算進去（折線近似會小一點點）."""
     xs, ys = [], []
@@ -175,6 +212,14 @@ def _circ3(a, b, c):
     return (ux, uy), math.hypot(a[0] - ux, a[1] - uy)
 
 
+def _snap_c(p0, p1, c):
+    """圓心挪到 p0、p1 的中垂線上：弧的頭尾到圓心一樣遠（不然補正後轉角弧會差 0.00x，NC 圓弧也會報錯）."""
+    m = ((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2); dx, dy = p1[0] - p0[0], p1[1] - p0[1]; L = math.hypot(dx, dy)
+    if L < 1e-9: return c
+    n = (-dy / L, dx / L); t = (c[0] - m[0]) * n[0] + (c[1] - m[1]) * n[1]
+    return (m[0] + n[0] * t, m[1] + n[1] * t)
+
+
 def fit_arcs(loop, tol=0.005, nmin=4):
     """連續的小段直線剛好在同一個圓上（誤差 ≤ tol）→ 合成圓弧（B-spline、橢圓、雲形線切成的小段 → G2／G3，NC 比較短、機台走得順）."""
     # 先把共線的小段直線合成一條
@@ -211,7 +256,7 @@ def fit_arcs(loop, tol=0.005, nmin=4):
             j, c, ccw, tot = best
             k = max(1, int(math.ceil(tot / (math.pi * 0.95))))                   # 一段弧不超過半圈：平均切
             cut = [i + round((j - i + 1) * q / k) for q in range(k + 1)]
-            for q in range(k): out.append(('A', loop[cut[q]][1], loop[cut[q + 1] - 1][2], c, ccw))
+            for q in range(k): p0_, p1_ = loop[cut[q]][1], loop[cut[q + 1] - 1][2]; out.append(('A', p0_, p1_, _snap_c(p0_, p1_, c), ccw))
             i = j + 1
         else: out.append(loop[i]); i += 1
     return out
