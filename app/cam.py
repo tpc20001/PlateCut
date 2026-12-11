@@ -138,15 +138,18 @@ def nest(parts, sheet, st):
     total = sum(p['qty'] for p in parts)
     if total == 0: return [], 0
     if len(parts) == 1:
-        p = parts[0]
-        single, _ = _grid(dict(p, pair=None), 0, 0, UW, UH, S, rot_ok)
-        best = single
+        p = parts[0]; one = dict(p, pair=None)
+        def fill(unit):
+            """格子排完，右邊、上面剩下的邊條再塞單顆（可以換方向）；兩種切法取多的."""
+            pos, (gw, gh) = _grid(unit, 0, 0, UW, UH, S, rot_ok)
+            if not pos: return pos
+            a = _grid(one, gw, 0, UW - gw, UH, S, rot_ok)[0] + _grid(one, 0, gh, gw, UH - gh, S, rot_ok)[0]
+            b = _grid(one, 0, gh, UW, UH - gh, S, rot_ok)[0] + _grid(one, gw, 0, UW - gw, gh, S, rot_ok)[0]
+            return pos + (a if len(a) >= len(b) else b)
+        best = fill(one)
         if p.get('pair'):
-            pos, (gw, gh) = _grid(p, 0, 0, UW, UH, S, rot_ok)
-            if pos:                                        # 一對一對排完，右邊、上面剩下的再塞單顆
-                pos += _grid(dict(p, pair=None), gw, 0, UW - gw, UH, S, rot_ok)[0]
-                pos += _grid(dict(p, pair=None), 0, gh, gw, UH - gh, S, rot_ok)[0]
-            if len(pos) > len(single): best = pos
+            pos = fill(p)
+            if len(pos) > len(best): best = pos
         if not best: return [], total
         sheets = []; left = p['qty']
         while left > 0:

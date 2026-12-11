@@ -82,6 +82,12 @@ try:
         got = [(round(q.bbox[2] - q.bbox[0]), round(q.bbox[3] - q.bbox[1]), len(q.through) - 1) for q in ps]
         check(f'DXF 工程圖 {fn}', got == [(ew, eh, eholes)], got)
     # 兩個一組互扣：L 形 60×60（臂寬 15）在 600×400：方框 54 → 互扣 84，NC 檢查通過
+    sh_, _ = cam.nest([{'id': 0, 'w': 100, 'h': 30, 'qty': 999, 'rot': True}], {'L': 400, 'W': 300}, {'margin': 3, 'spacing': 3})
+    Rr = []
+    for _, x, y, r in sh_[0]['placements']:
+        bb = geom.rot_bbox((0, 0, 100, 30), r); Rr.append((x, y, x + bb[2] - bb[0], y + bb[3] - bb[1]))
+    ov = sum(1 for i, a in enumerate(Rr) for b in Rr[i + 1:] if a[0] < b[2] + 3 - 1e-6 and b[0] < a[2] + 3 - 1e-6 and a[1] < b[3] + 3 - 1e-6 and b[1] < a[3] + 3 - 1e-6)
+    check('邊條補空：100×30 在 400×300 → 31 個、間距都夠', len(Rr) == 31 and ov == 0 and all(a[2] <= 397 + 1e-6 and a[3] <= 297 + 1e-6 for a in Rr), (len(Rr), ov))
     sys.path.insert(0, str(TESTS)); import nest2
     from make_dxf import dxf as mkdxf, lw as mklw
     RL = dxf2d.load(mkdxf([mklw([(0, 0, 0), (60, 0, 0), (60, 15, 0), (15, 15, 0), (15, 60, 0), (0, 60, 0)])]).encode())
