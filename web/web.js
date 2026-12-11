@@ -317,6 +317,12 @@ function makeZip(files) {   // 不壓縮的 zip（檔名英數字）
 /* ------------------------------------------------------------ 啟動 */
 async function boot() {
   const drop = $('#drop'), fi = $('#fi');
+  { const sp = $('#split'), wr = $('#wrap'), setW = w => { w = Math.max(240, Math.min(innerWidth * 0.7, w)); wr.style.setProperty('--lw', w + 'px'); return w };   // 左右欄寬度：拖曳中間那條
+    const saved = LS.get('leftW', 0); if (saved) setW(saved);
+    sp.onpointerdown = e => { e.preventDefault(); sp.setPointerCapture(e.pointerId); sp.classList.add('on'); const x0 = e.clientX, w0 = $('#left').getBoundingClientRect().width;
+      sp.onpointermove = ev => setW(w0 + ev.clientX - x0);
+      sp.onpointerup = ev => { sp.onpointermove = null; sp.classList.remove('on'); LS.set('leftW', setW(w0 + ev.clientX - x0)) } };
+    sp.ondblclick = () => { wr.style.removeProperty('--lw'); LS.set('leftW', 0) } }
   drop.onclick = () => fi.click(); $('#impBtn').onclick = () => fi.click();
   $('#demoBtn').onclick = async () => { const b = $('#demoBtn'); b.disabled = true; try { const r = await fetch('demo/AO01A-20250106.STEP'); if (!r.ok) throw new Error(r.status); await addFiles([new File([await r.blob()], 'AO01A-20250106.STEP')]) } catch (e) { toast('❌ 測試檔讀不到') } b.disabled = false };
   fi.onchange = () => { addFiles(fi.files); fi.value = '' };

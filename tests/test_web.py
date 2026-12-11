@@ -123,6 +123,11 @@ with sync_playwright() as p:
         vb0 = pg.eval_on_selector('.sheet svg', "e => e.getAttribute('viewBox')"); pg.click('[data-sv="range"]'); pg.wait_for_timeout(300)
         check(f'[{tag}] 排版圖：機台框／加工範圍切換', pg.eval_on_selector('.sheet svg', "e => e.dataset.mode") == 'range' and pg.eval_on_selector('.sheet svg', "e => e.getAttribute('viewBox')") != vb0)
         pg.click('[data-sv="frame"]'); pg.wait_for_timeout(300)
+        if W > 900:
+            b0 = pg.eval_on_selector('#left', 'e => e.getBoundingClientRect().width'); bx = pg.eval_on_selector('#split', 'e => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + 200] }')
+            pg.mouse.move(*bx); pg.mouse.down(); pg.mouse.move(bx[0] + 150, bx[1], steps=5); pg.mouse.up(); pg.wait_for_timeout(200)
+            b1 = pg.eval_on_selector('#left', 'e => e.getBoundingClientRect().width')
+            check(f'[{tag}] 左右欄拖曳調寬度', b1 > b0 + 100, (b0, b1))
         check(f'[{tag}] 畫面沒有錯誤', not errs, errs[:2])
         pg.close()
     b.close()

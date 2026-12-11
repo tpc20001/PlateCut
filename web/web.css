@@ -4,7 +4,7 @@ html,body{height:auto;min-height:100%}
 #top{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--bd);background:var(--side);position:sticky;top:0;z-index:10}
 #top img{width:28px;height:28px;border-radius:7px}#top b{font-size:16px;color:var(--tx2)}#top small{color:var(--sub)}
 #top #eng{margin-left:auto}
-#wrap{display:grid;grid-template-columns:minmax(300px,380px) 1fr;gap:16px;padding:16px;align-items:start;max-width:1500px;margin:0 auto}
+#wrap{display:grid;grid-template-columns:var(--lw,360px) 10px minmax(0,1fr);gap:6px;padding:16px;align-items:start;max-width:1500px;margin:0 auto}
 #left{position:sticky;top:64px;max-height:calc(100vh - 80px);overflow:auto;padding-right:2px}
 #right{min-width:0;padding:0;overflow:visible}
 .drop{padding:34px 16px}
@@ -38,6 +38,7 @@ details.steps summary{cursor:pointer;color:var(--sub);font-size:13px;margin:6px 
 .tips{color:var(--sub);font-size:12.5px;margin-top:8px}
 @media (max-width:860px){
   #wrap{grid-template-columns:1fr;padding:10px;gap:10px}
+  #split{display:none}
   #left{position:static;max-height:none;overflow:visible}
   .pcard{flex-direction:row;flex-wrap:wrap}
   .pcard .pv{width:96px;height:72px;flex:none}
@@ -69,3 +70,6 @@ details.ag summary{cursor:pointer;padding:6px 2px;list-style-position:inside}
 @keyframes gp{50%{box-shadow:0 0 0 6px #e51e6344}}
 .ltop{display:flex;gap:8px;margin-bottom:10px}.ltop .b{flex:1}
 details.info{margin:6px 0}details.info summary{cursor:pointer;font-size:13px;padding:4px 2px}
+#split{align-self:stretch;cursor:col-resize;border-radius:5px;position:sticky;top:64px;height:calc(100vh - 80px)}
+#split:hover,#split.on{background:#e51e6333}
+#split::after{content:'';display:block;width:2px;height:40px;margin:calc(50vh - 60px) auto 0;background:#ffffff33;border-radius:2px}
