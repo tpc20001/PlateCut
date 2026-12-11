@@ -3,7 +3,7 @@
    計算核心＝PlateCut 電腦版同一份 Python（Pyodide，worker.js）；共用視窗在 shared.js */
 const VER = window.PC_VERSION || 'dev';
 const PY_FILES = ['engine.py', 'core_api.py', 'cfg.py', 'step2d.py', 'dxf2d.py', 'geom.py', 'cam.py', 'job.py', 'sim.py', 'nest2.py'];
-const S = { parts: [], files: [], res: null, draw: {}, cfg: null, form: null, seq: 0, busy: false };
+const S = { parts: [], files: [], asm: [], res: null, draw: {}, cfg: null, form: null, seq: 0, busy: false };
 
 /* ------------------------------------------------------------ 計算核心 */
 const ENG = (() => {
@@ -47,10 +47,10 @@ function unb64(s) { const b = atob(s), u = new Uint8Array(b.length); for (let i 
 function sessSave(how) {
   try {
     if (!S.form) return;
-    let size = 0; const files = S.files.filter(F => S.parts.some(p => p.fid === F.fid)).map(F => { size += F.b64 ? F.b64.length : 0; return F });
+    let size = 0; const files = S.files.filter(F => S.parts.some(p => p.fid === F.fid) || S.asm.some(A => A.fid === F.fid)).map(F => { size += F.b64 ? F.b64.length : 0; return F });
     if (size > SESS_MAX) return sessionStorage.removeItem(SESS);
     const parts = S.parts.filter(p => !p.err && !p.busy).map(p => ({ fi: files.findIndex(F => F.fid === p.fid), solid: p.solid, qty: p.qty, rot90: p.rot90 !== false }));
-    sessionStorage.setItem(SESS, JSON.stringify({ t: Date.now(), how, form: S.form, files: files.map(F => ({ name: F.name, b64: F.b64, status: F.status, orient: F.orient })), parts }));
+    sessionStorage.setItem(SESS, JSON.stringify({ t: Date.now(), how, form: S.form, files: files.map(F => { const A = S.asm.find(A => A.fid === F.fid); return { name: F.name, b64: F.b64, status: F.status, orient: F.orient, asm: A ? A.parts.map(p => [p.solid, A.sel[p.id] || null]) : null } }), parts }));
   } catch (e) { try { sessionStorage.removeItem(SESS) } catch (_) { } }
 }
 async function sessRestore() {
@@ -68,6 +68,7 @@ async function sessRestore() {
     if (j.dxf && F.status) { const r = await PCX.dxfSet(j.dxf, F.status); if (r.ok) parts = r.parts }
     for (const [solid, [axis, flip]] of Object.entries(F.orient || {})) { const p = parts.find(x => String(x.solid) === solid); if (!p) continue; const r = await PCX.orient(p.id, axis, flip); if (r.ok) parts[parts.indexOf(p)] = r.part }
     byFile.push(parts);
+    if (F.asm) { const A = { fid: rec.fid, name: F.name, parts, sel: {} }; for (const [solid, s] of F.asm) { const p = parts.find(x => x.solid === solid); if (p && s) A.sel[p.id] = s } S.asm.push(A) }
   }
   for (const q of d.parts) { const p = (byFile[q.fi] || []).find(x => x.solid === q.solid); if (p && !S.parts.includes(p)) { p.qty = q.qty; p.rot90 = q.rot90; p.ask = []; S.parts.push(p) } }
   drawParts(); toast('↩ 接回剛剛的檔案');
@@ -75,7 +76,7 @@ async function sessRestore() {
 
 /* ------------------------------------------------------------ 設定（這台瀏覽器只記：板材、刀具、材料參數、間距） */
 function loadForm(d) {
-  const f = Object.assign({ L: '', W: '', T: '', margin: 3, spacing: 3, tool: d.last.tool, mat: d.last.mat, sets: 1, trim: 'auto' }, LS.get('form', {}));
+  const f = Object.assign({ L: 400, W: 300, T: '', margin: 3, spacing: 3, tool: d.last.tool, mat: d.last.mat, sets: 1, trim: 'auto' }, LS.get('form', {}));
   f.T = ''; f.sets = 1;
   S.cfg = { tools: LS.get('tools', d.tools), materials: d.materials, presets: Object.assign({}, d.presets, LS.get('presets', {})), cam: d.cam };
   return f;
@@ -153,6 +154,11 @@ async function addFiles(list) {
     const i = S.parts.indexOf(ph);
     if (!j.ok) { S.parts[i] = { id: ph.id, name: file.name, err: j.message }; drawParts(); continue }
     for (const p of j.parts) { p.qty = p.qty || 1; p.rot90 = true }
+    if (asmIs(j)) {                                   // 組合件：先跳 3D／清單，按確定才匯入左邊
+      S.parts.splice(i, 1); const A = { fid: j.parts[0].fid, name: file.name, parts: j.parts, sel: {} }; S.asm.push(A);
+      const tp = j.parts.find(p => p.thickness > 0); if (tp && !num(S.form.T)) { S.form.T = tp.thickness; drawSet() }
+      drawParts(); asmView(A, asmApply); continue
+    }
     S.parts.splice(i, 1, ...j.parts);
     if (j.dxf && !firstDxf) firstDxf = j.dxf;
     const tp = j.parts.find(p => p.thickness > 0);
@@ -162,6 +168,12 @@ async function addFiles(list) {
     if (ask && !firstDxf) setTimeout(() => view3d(ask), 200);
   }
   if (firstDxf) setTimeout(() => dxfEdit(firstDxf), 250);
+}
+function asmApply(A) {
+  for (const p of A.parts) { const s = A.sel[p.id], k = S.parts.indexOf(p);
+    if (s && s.on && s.qty > 0) { p.qty = s.qty; if (k < 0) S.parts.push(p) } else if (k >= 0) S.parts.splice(k, 1) }
+  if (A.sets) { S.form.sets = A.sets; drawSet() }
+  drawParts(); schedule(); sessSave('apply')
 }
 /* ------------------------------------------------------------ 丟 NC 進來：檢查＋模擬（例如 Mastercam 出的） */
 async function addNc(file) {
@@ -185,7 +197,7 @@ function drawParts() {
   $('#drop').classList.toggle('small', S.parts.length > 0); $('#drop').hidden = S.parts.length > 0; $('#lhead').hidden = !S.parts.length;
   $('#pcount').textContent = S.parts.length ? `${ok.length} 個，每套 ${ok.reduce((a, p) => a + p.qty, 0)} 顆` : '';
   const Ts = [...new Set(ok.filter(p => p.thickness > 0).map(p => p.thickness))];
-  box.innerHTML = (Ts.length > 1 ? `<div class="msg i">ℹ 有 ${Ts.length} 種板厚（${Ts.sort((a, b) => a - b).join('、')} mm），會分開排、各自出 NC</div>` : '') + S.parts.map((p, i) => {
+  box.innerHTML = (S.asm.length ? `<div class="asmbar">${S.asm.map((A, i) => `<button class="b sm" data-asm="${i}">🧩 ${esc(A.name.replace(/\.(step|stp)$/i, ''))}：選零件／數量</button>`).join('')}</div>` : '') + (Ts.length > 1 ? `<div class="msg i">ℹ 有 ${Ts.length} 種板厚（${Ts.sort((a, b) => a - b).join('、')} mm），會分開排、各自出 NC</div>` : '') + S.parts.map((p, i) => {
     if (p.busy) return `<div class="pcard busy"><div class="nm"><b>⏳ ${esc(p.name)}</b></div><small>讀取中…</small></div>`;
     if (p.err) return `<div class="pcard err"><div class="nm"><b>${esc(p.name)}</b><button class="b sm" data-rm="${i}">✕</button></div><small style="color:var(--bad)">❌ ${esc(p.err)}</small></div>`;
     const [x0, y0, x1, y1] = p.bbox;
@@ -199,7 +211,9 @@ function drawParts() {
   $$('[data-q]', box).forEach(e => e.onwheel = ev => { ev.preventDefault(); const p = S.parts[+e.dataset.q]; p.qty = Math.max(0, p.qty + (ev.deltaY < 0 ? 1 : -1)); e.value = p.qty; drawCount(); schedule() });
   $$('[data-dq]', box).forEach(e => e.onclick = () => { const p = S.parts[+e.dataset.dq]; p.qty = Math.max(0, p.qty + +e.dataset.d); $(`[data-q="${e.dataset.dq}"]`).value = p.qty; drawCount(); schedule() });
   $$('[data-rot]', box).forEach(e => e.onchange = () => { S.parts[+e.dataset.rot].rot90 = e.checked; schedule() });
-  $$('[data-rm]', box).forEach(e => e.onclick = () => { const p = S.parts.splice(+e.dataset.rm, 1)[0]; if (p && !p.err) ENG.call('remove', { ids: [p.id] }); drawParts() });
+  $$('[data-rm]', box).forEach(e => e.onclick = () => { const p = S.parts.splice(+e.dataset.rm, 1)[0]; const A = p && S.asm.find(A => A.parts.includes(p));
+    if (A) A.sel[p.id] = Object.assign(A.sel[p.id] || {}, { on: false }); else if (p && !p.err) ENG.call('remove', { ids: [p.id] }); drawParts() });
+  $$('[data-asm]', box).forEach(e => e.onclick = () => asmView(S.asm[+e.dataset.asm], asmApply));
   $$('[data-ed]', box).forEach(e => e.onclick = () => { const p = S.parts[+e.dataset.ed]; p.dxf ? dxfEdit(p.fid) : view3d(p) });
   schedule();
 }
@@ -237,6 +251,7 @@ function drawRes() {
     ${probs.map(p => `<div class="msg e">❌ ${esc(p)}（檔名加了 _CHECK，先不要上機）</div>`).join('')}
     ${!probs.length && r.sheets.length ? '<div class="msg ok">✅ 檢查過：每一圈都有回到起點、圓弧都對、結尾 Z25／M5／M30、沒有中文和 G28</div>' : ''}
     <div class="tips">上機：校平台面後，零點往上扣「板厚＋布膠 0.3」（2 mm 板扣 2.3）。空跑：刀夾著，零點再多扣 20。</div></div>`;
+  h += r.sheets.length ? viewBar() + '<div class="sheets">' : '';
   for (const s of r.sheets) {
     h += `<div class="card sheet"><div class="row" style="justify-content:space-between"><h2 style="margin:0">第 ${s.index} 片${s.tlabel ? `　<span class="tg">${s.tlabel}</span>` : ''}　<span class="mut" style="font-size:13px">${s.count} 個${s.trim ? `，✂ ${esc(s.trim.kind)}${s.trim.left ? `，剩 ${s.trim.left[0]} × ${s.trim.left[1]}` : ''}` : ''}</span></h2><span class="mut">⏱ ${fmtT(s.stats.time_s)}</span></div>
       <div style="margin:8px 0">${sheetSvg(s, j.sheet)}</div>
@@ -245,8 +260,10 @@ function drawRes() {
       ${s.stats.steps.map((t, i) => `<tr><td>${i + 1}</td><td>${{ pocket: '挖槽', contour: '外形', trim: '✂ 裁板' }[t.kind]}${t.count > 1 ? ` ×${t.count}` : ''}</td><td class="n">-${t.depth}</td><td class="n">${t.each}</td><td class="n">${t.layers}</td><td class="n">${fmtT(t.time)}</td></tr>`).join('')}</table></details>
       <div class="dlrow"><button class="b" data-sim="${s.index - 1}">▶ 模擬</button><button class="b acc" data-dl="${s.index - 1}">⬇ NC＋JPG</button><button class="b sm" data-nc="${s.index - 1}">只要 NC</button></div></div>`;
   }
+  if (r.sheets.length) h += '</div>';
   box.innerHTML = h;
-  $$('.sheet svg', box).forEach(sv => { sv.style.cursor = 'zoom-in'; sv.onclick = () => { modal(`<h2>第 ${sv.dataset.sheet} 片${(r.sheets[sv.dataset.sheet - 1] || {}).tlabel ? '　' + r.sheets[sv.dataset.sheet - 1].tlabel : ''}</h2><div class="sheet">${sv.outerHTML}</div>`, true); const big = $('#mbox svg'); big.style.cursor = ''; big.onclick = null } });
+  bindViewBar(drawRes); $$('.sheet svg', box).forEach(svgNav);
+  $$('.sheet svg', box).forEach(sv => { sv.style.cursor = 'grab'; sv.onclick = () => { if (sv._moved > 4 || sv.dataset.zoomed) return; modal(`<h2>第 ${sv.dataset.sheet} 片${(r.sheets[sv.dataset.sheet - 1] || {}).tlabel ? '　' + r.sheets[sv.dataset.sheet - 1].tlabel : ''}</h2><div class="sheet">${sv.outerHTML}</div>`, true); const big = $('#mbox svg'); big.style.cursor = ''; big.onclick = null } });
   $$('[data-sim]', box).forEach(b => b.onclick = () => simulate('mem', `${j.id}/${b.dataset.sim}`, r.sheets[+b.dataset.sim].file));
   $$('[data-dl]', box).forEach(b => b.onclick = () => download(+b.dataset.dl, true));
   $$('[data-nc]', box).forEach(b => b.onclick = () => download(+b.dataset.nc, false));
@@ -299,7 +316,7 @@ async function boot() {
   const drop = $('#drop'), fi = $('#fi');
   drop.onclick = () => fi.click(); $('#addMore').onclick = () => fi.click();
   fi.onchange = () => { addFiles(fi.files); fi.value = '' };
-  $('#clrAll').onclick = () => { if (!confirm('全部零件清掉？')) return; ENG.call('remove', { ids: S.parts.filter(p => !p.err).map(p => p.id) }); S.parts = []; drawParts() };
+  $('#clrAll').onclick = () => { if (!confirm('全部零件清掉？')) return; ENG.call('remove', { ids: S.parts.filter(p => !p.err).map(p => p.id).concat(S.asm.flatMap(A => A.parts.map(p => p.id))) }); S.parts = []; S.asm = []; drawParts() };
   addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('hot') });
   addEventListener('dragleave', e => { if (!e.relatedTarget) drop.classList.remove('hot') });
   addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('hot'); if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files) });

@@ -48,7 +48,7 @@ class Session:
     def part_view(self, p, fid, name, pid=None):
         pid = pid or self._new_id(); d = p.to_json(); d['file'] = name; d['ascii'] = ascii_stem(name); d['fid'] = fid; d['solid'] = p.solid
         self.parts[pid] = d
-        return {'id': pid, 'name': d['name'], 'file': name, 'thickness': d['thickness'], 'fid': fid, 'dxf': bool(getattr(p, 'dxf', False)), 'solid': p.solid, 'qty': max(1, int(getattr(p, 'qty', 1) or 1)), 'bbox': d['bbox'], 'warnings': d['warnings'],
+        return {'id': pid, 'name': d['name'], 'file': name, 'thickness': d['thickness'], 'fid': fid, 'dxf': bool(getattr(p, 'dxf', False)), 'solid': p.solid, 'qty': max(1, int(getattr(p, 'qty', 1) or 1)), 'place': getattr(p, 'place', None), 'bbox': d['bbox'], 'warnings': d['warnings'],
                 'ask': d['ask'], 'axes': d['axes'], 'flipped': d['flipped'], 'axis': d.get('axis', 0),
                 'pockets': [pk['depth'] for pk in d['pockets']], 'holes': max(0, len(d['through']) - 1),
                 'outline': [step2d.loop_poly(lp, 8) for lp in d['through']],

@@ -82,3 +82,21 @@ code{background:#ffffff10;padding:1px 5px;border-radius:5px}
 .ck{display:inline-flex;align-items:center;gap:5px;font-size:13px;color:var(--sub);cursor:pointer;white-space:nowrap}
 
 .tg{display:inline-block;padding:1px 8px;border-radius:9px;background:var(--acc,#2a7);color:#fff;font-size:13px;vertical-align:2px}
+.asm{display:grid;grid-template-columns:minmax(0,3fr) minmax(260px,2fr);gap:14px}
+@media (max-width:760px){.asm{grid-template-columns:1fr}}
+.al{max-height:min(66vh,620px);overflow:auto}
+.ah{margin:10px 0 4px;font-weight:700;color:var(--tx2,#fff)}
+.arow{display:flex;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid #ffffff14}
+.arow.off{opacity:.45}
+.arow .sw{width:12px;height:12px;border-radius:3px;flex:none}
+.arow .an{flex:1;min-width:0;cursor:pointer;overflow-wrap:anywhere}
+.arow .an small{display:block;color:var(--sub,#8994a4);font-size:11.5px}
+.asmbar{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.sheet svg{max-width:560px;max-height:42vh;margin:0 auto;cursor:grab}
+.sheets{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));gap:12px;align-items:start}
+.sheets>.card{margin:0}
+.vbar{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 10px}
+.vbar .b.on{background:var(--acc,#e51e63);color:#fff;border-color:transparent}
+#mbox .sheet svg{max-width:none;max-height:80vh}
+details.ag{border:1px solid #ffffff1a;border-radius:10px;padding:4px 8px;margin:6px 0}
+details.ag summary{cursor:pointer;padding:6px 2px;list-style-position:inside}

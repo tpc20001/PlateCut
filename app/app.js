@@ -1,6 +1,6 @@
 'use strict';
 /* PlateCut 畫面（電腦、手機、平板同一套；功能全部一樣） */
-const S = { page: LS.get('page', 'work'), cfg: null, parts: [], res: null, devices: null, trim: 'auto', draw: {}, local: true, last: null };
+const S = { asm: [], page: LS.get('page', 'work'), cfg: null, parts: [], res: null, devices: null, trim: 'auto', draw: {}, local: true, last: null };
 /* 共用視窗（shared.js）跟伺服器拿資料的轉接 */
 const PCX = { dxfView: fid => api('/api/dxf?fid=' + fid), dxfSet: (fid, status) => api('/api/dxf', { json: { fid, status } }),
   sim: (box, name) => api(`/api/sim?box=${box}&name=${encodeURIComponent(name)}`), orient: (id, axis, flip) => api('/api/orient', { json: { id, axis, flip } }) };
@@ -31,7 +31,7 @@ async function boot() {
   S.cfg = j.cfg; S.local = j.local; S.boxes = j.boxes; S.ver = j.version; S.dev = j.device;
   $('#who').innerHTML = `💻 ${esc(j.device)}<br>${esc(S.cfg.device.role || '')}`;
   const L = S.cfg.last || {}; S.trim = LS.get('trim', 'auto');
-  S.form = S.form || { tool: L.tool, mat: L.mat, spacing: L.spacing, margin: L.margin, rot: L.allow_rotate !== false, sets: L.sets || 1, L: '', W: '', T: '' };
+  S.form = S.form || { tool: L.tool, mat: L.mat, spacing: L.spacing, margin: L.margin, rot: L.allow_rotate !== false, sets: L.sets || 1, L: 400, W: 300, T: '' };
   nav(S.page);
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
   if (!boot.upd) { boot.upd = 1; setTimeout(async () => { const s = await api('/api/upd'); if (s.ok && s.state === 'new') toast(`🆕 有新版 V${s.latest}：⚙ 設定 → 版本與更新`, 8000) }, 25000) }
@@ -106,29 +106,39 @@ async function upload(files) {
     toast(`讀取 ${file.name}…`, 8000);
     const j = await api('/api/step', { method: 'POST', body: await file.arrayBuffer(), headers: { 'X-Filename': encodeURIComponent(file.name), 'Content-Type': 'application/octet-stream' } });
     if (!j.ok) { toast('❌ ' + j.message, 6000); continue }
-    for (const p of j.parts) { p.qty = p.qty || 1; S.parts.push(p) }
+    for (const p of j.parts) p.qty = p.qty || 1;
+    if (asmIs(j)) { const A = { fid: j.parts[0].fid, name: file.name, parts: j.parts, sel: {} }; S.asm.push(A); setTimeout(() => asmView(A, asmApply), 200) }
+    else for (const p of j.parts) S.parts.push(p)
     toast(`✅ ${file.name}：${j.parts.length} 個零件`);
     if (j.dxf && !firstDxf) firstDxf = j.dxf;
-    if (j.parts.some(p => p.ask && p.ask.length)) setTimeout(() => view3d(j.parts.find(p => p.ask && p.ask.length)), 300);
+    if (!asmIs(j) && j.parts.some(p => p.ask && p.ask.length)) setTimeout(() => view3d(j.parts.find(p => p.ask && p.ask.length)), 300);
   }
   const tp = S.parts.find(p => p.thickness > 0);
-  if (!S.form.T && tp) { S.form.T = tp.thickness; const t = $('#sT'); if (t) { t.value = S.form.T; t.readOnly = true; const b = $('.lkb[data-lg="t"]'); if (b) b.textContent = '🔒' } }
+  const tq = tp || S.asm.flatMap(A => A.parts).find(p => p.thickness > 0);
+  if (!S.form.T && tq) { S.form.T = tq.thickness; const t = $('#sT'); if (t) { t.value = S.form.T; t.readOnly = true; const b = $('.lkb[data-lg="t"]'); if (b) b.textContent = '🔒' } }
   drawParts();
   if (firstDxf) setTimeout(() => dxfEdit(firstDxf), 300);
 }
 
+function asmApply(A) {
+  for (const p of A.parts) { const s = A.sel[p.id], k = S.parts.indexOf(p);
+    if (s && s.on && s.qty > 0) { p.qty = s.qty; if (k < 0) S.parts.push(p) } else if (k >= 0) S.parts.splice(k, 1) }
+  if (A.sets) { S.form.sets = A.sets; const e = $('#sSets') || $('[data-sets]'); if (e) e.value = A.sets }
+  drawParts()
+}
 function drawParts() {
   const box = $('#parts'); if (!box) return;
-  box.innerHTML = S.parts.map((p, i) => { const [x0, y0, x1, y1] = p.bbox;
+  box.innerHTML = (S.asm.length ? `<div class="asmbar">${S.asm.map((A, i) => `<button class="b sm" data-asm="${i}">🧩 ${esc(A.name.replace(/\.(step|stp)$/i, ''))}：選零件／數量</button>`).join('')}</div>` : '') + S.parts.map((p, i) => { const [x0, y0, x1, y1] = p.bbox;
     return `<div class="part">${outlineSvg(p)}<div class="info"><b>${esc(p.name)}</b>
     <small>${(x1 - x0).toFixed(2)} × ${(y1 - y0).toFixed(2)}，厚 ${p.thickness > 0 ? p.thickness : '＝板材'}　孔 ${p.holes}${p.pockets.length ? '　口袋 ' + p.pockets.map(d => '-' + d).join('、') : ''}${p.flipped ? '　（已翻面）' : ''}</small>
     ${(p.ask || []).map(w => `<span class="pill w">❓ ${esc(w)}</span>`).join('')}${(p.warnings || []).map(w => `<span class="pill ${w.startsWith('ℹ') ? '' : 'w'}">${esc(w)}</span>`).join('')}</div>
     ${p.dxf ? `<button class="b sm" data-dx="${i}" title="點區域：保留／挖穿／挖槽">🎯 選區域</button>` : `<button class="b sm" data-v3="${i}" title="3D 看方向、選底面">🧊 方向</button>`}
     <label class="f" style="align-items:center">每套<input class="q" data-q="${i}" inputmode="numeric" value="${p.qty}"></label>
     <label class="ck" title="排版時這個零件可以轉 90°（轉 180° 不影響紋路方向，一律可以）"><input type="checkbox" data-rot="${i}" ${p.rot90 !== false ? 'checked' : ''}>轉 90°</label>
-    <button class="b sm" data-rm="${i}" title="拿掉">✕</button></div>` }).join('') || '<p class="mut" style="margin:6px 2px 0">還沒有零件</p>';
+    <button class="b sm" data-rm="${i}" title="拿掉">✕</button></div>` }).join('') || (S.asm.length ? '' : '<p class="mut" style="margin:6px 2px 0">還沒有零件</p>');
   $$('[data-q]', box).forEach(e => e.oninput = () => { S.parts[+e.dataset.q].qty = Math.max(0, parseInt(e.value) || 0); setsRow() });
-  $$('[data-rm]', box).forEach(e => e.onclick = () => { S.parts.splice(+e.dataset.rm, 1); drawParts() });
+  $$('[data-rm]', box).forEach(e => e.onclick = () => { const p = S.parts.splice(+e.dataset.rm, 1)[0]; const A = p && S.asm.find(A => A.parts.includes(p)); if (A) A.sel[p.id] = Object.assign(A.sel[p.id] || {}, { on: false }); drawParts() });
+  $$('[data-asm]', box).forEach(e => e.onclick = () => asmView(S.asm[+e.dataset.asm], asmApply));
   $$('[data-rot]', box).forEach(e => e.onchange = () => { S.parts[+e.dataset.rot].rot90 = e.checked });
   $$('[data-v3]', box).forEach(e => e.onclick = () => view3d(S.parts[+e.dataset.v3]));
   $$('[data-dx]', box).forEach(e => e.onclick = () => dxfEdit(S.parts[+e.dataset.dx].fid));
@@ -171,6 +181,7 @@ function drawRes() {
     ${r.suggest ? `<div class="msg i">💡 目前每層上限 ${j.mat.step} → 分 ${r.suggest.now_layers} 刀（每刀 ${r.suggest.now_each}）。改成 <b>${r.suggest.new_step}</b> → 只要 ${r.suggest.new_layers} 刀，切削時間少約 ${r.suggest.saving_pct}%（每層變深，建議進給降到約 ${r.suggest.feed_hint}）。
       <button class="b sm" id="sugGo">改用 ${r.suggest.new_step} 重算</button></div>` : ''}
     ${!probs.length && r.sheets.length ? '<div class="msg ok">✅ 檢查過：每一圈都有回到起點、圓弧都對、結尾 Z25／M5／M30、沒有中文和 G28</div>' : ''}</div>`;
+  h += r.sheets.length ? viewBar() + '<div class="sheets">' : '';
   for (const s of r.sheets) {
     h += `<div class="card sheet"><div class="row" style="justify-content:space-between"><h2 style="margin:0">第 ${s.index} 片${s.tlabel ? `　<span class="tg">${s.tlabel}</span>` : ''}　<span class="mut" style="font-size:13px">${s.count} 個，利用率 ${s.util}%${s.trim ? `，✂ ${esc(s.trim.kind)}${s.trim.left ? `，剩下 ${s.trim.left[0]} × ${s.trim.left[1]} 的方料` : ''}` : ''}</span></h2>
       <span class="mut">⏱ ${fmtT(s.stats.time_s)}</span></div>
@@ -182,6 +193,7 @@ function drawRes() {
       <div class="row" style="margin-top:10px"><span>📄 <b data-saved="${s.index - 1}">${esc(s.saved || s.file)}</b> <span class="mut">${s.nc_lines} 行</span> <span class="pill ${s.saved ? 'ok' : ''}" data-savst="${s.index - 1}">${s.saved ? '✅ 已存檔＋JPG' : '未存檔'}</span></span></div>
       ${fileBtns('mem', `${j.id}/${s.index - 1}`)}</div>`;
   }
+  if (r.sheets.length) h += '</div>';
   box.innerHTML = h;
   if ($('#fillCap')) $('#fillCap').onclick = () => { const p = S.parts.find(p => p.qty > 0); p.qty = Math.floor(r.cap / Math.max(1, S.form.sets || 1)); drawParts(); runJob() };
   if ($('#sugGo')) $('#sugGo').onclick = () => { const m = $('#m_step'); m.value = r.suggest.new_step; $('#m_feed').value = r.suggest.feed_hint; S.form.ov = { key: `${S.form.tool}|${S.form.mat}`, v: readMat() }; runJob() };
@@ -189,6 +201,7 @@ function drawRes() {
   $$('[data-draw]').forEach(b => b.onclick = () => { const k = b.dataset.draw; S.draw[k] = []; S.drawing = k; drawRes(); toast('在排版圖上點：從板子外面開始') });
   $$('[data-undo]').forEach(b => b.onclick = () => { const k = b.dataset.undo; (S.draw[k] || []).pop(); drawRes() });
   $$('[data-apply]').forEach(b => b.onclick = () => { S.drawing = null; runJob() });
+  bindViewBar(drawRes); $$('svg[data-sheet]').forEach(svgNav);
   $$('svg[data-sheet]').forEach(svg => svg.onpointerdown = e => {
     const k = svg.dataset.sheet; if (S.drawing !== k) return;
     const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; const q = pt.matrixTransform(svg.getScreenCTM().inverse());

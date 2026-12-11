@@ -339,7 +339,7 @@ class Extractor:
         """組合件：每個實體 → (零件名稱, 在組合件裡用了幾次)。找不到就是 {}."""
         E = self.m.E; R = lambda v: v[1] if isinstance(v, tuple) and v and v[0] == 'R' else None
         S = lambda v: _decode_str(v[1]).strip() if isinstance(v, tuple) and v and v[0] == 'S' else ''
-        item_rep, links, rep_pd, pd_name, uses = {}, {}, {}, {}, {}
+        item_rep, links, rep_pd, pd_name, uses, nauo, cdsr = {}, {}, {}, {}, {}, {}, []
         for eid, (t, a) in E.items():
             if t == 'COMPLEX' or not isinstance(a, list): continue
             if t.endswith('REPRESENTATION') and len(a) > 1 and isinstance(a[1], list):
@@ -357,7 +357,9 @@ class Extractor:
                     pt, pa = E.get(R(fa[2]), (None, None))
                     if pt == 'PRODUCT' and pa: pd_name[eid] = S(pa[1]) or S(pa[0])
             elif t == 'NEXT_ASSEMBLY_USAGE_OCCURRENCE' and len(a) > 4 and R(a[3]) and R(a[4]):
-                uses.setdefault(R(a[4]), []).append(R(a[3]))
+                uses.setdefault(R(a[4]), []).append(R(a[3])); nauo[eid] = (R(a[3]), R(a[4]))
+            elif t == 'CONTEXT_DEPENDENT_SHAPE_REPRESENTATION' and len(a) > 1:
+                cdsr.append((R(a[0]), R(a[1])))
         if not rep_pd: return {}
         memo = {}
 
@@ -374,11 +376,60 @@ class Extractor:
                 for q in links.get(r, ()):
                     if q not in seen: seen.add(q); todo.append(q)
             return None
+        occ = {}                                          # 子零件 PD → [(上一層 PD, 4×4 擺放)]
+        for rel, pds in cdsr:
+            pt, pa = E.get(pds, (None, None))
+            if pt != 'PRODUCT_DEFINITION_SHAPE' or not pa or R(pa[2]) not in nauo: continue
+            par, ch = nauo[R(pa[2])]
+            rt, ra = E.get(rel, (None, None))
+            if rt != 'COMPLEX': continue
+            rr = ra.get('REPRESENTATION_RELATIONSHIP'); tr = ra.get('REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION')
+            if not rr or not tr: continue
+            it, ia = E.get(R(tr[0]), (None, None))
+            if it != 'ITEM_DEFINED_TRANSFORMATION': continue
+            m1, m2 = _mat(self.m.placement(R(ia[2]))), _mat(self.m.placement(R(ia[3])))
+            M = _mmul(m2, _minv(m1)) if find_pd(R(rr[2])) != par else _mmul(m1, _minv(m2))
+            occ.setdefault(ch, []).append((par, M))
+        imemo = {}
+
+        def inst(pd, depth=0):
+            if pd in imemo: return imemo[pd]
+            if depth > 50 or pd not in uses: return [_I4]
+            res = []
+            for par in dict.fromkeys(uses[pd]):
+                c = uses[pd].count(par); ms = [M for q, M in occ.get(pd, []) if q == par]
+                Ms = ms[:c] + [_I4] * max(0, c - len(ms))
+                for W in inst(par, depth + 1):
+                    for M in Ms: res.append(_mmul(W, M))
+                if len(res) > 2000: break
+            imemo[pd] = res
+            return res
         out = {}
         for eid, _, _ in self.solids():
             pd = find_pd(item_rep.get(eid))
-            if pd: out[eid] = (pd_name.get(pd, ''), count(pd), pd)
+            if pd:
+                try: W = inst(pd)
+                except Exception: W = [_I4]
+                out[eid] = (pd_name.get(pd, ''), count(pd), pd, W)
         return out
+
+
+_I4 = [[1.0, 0, 0, 0], [0, 1.0, 0, 0], [0, 0, 1.0, 0], [0, 0, 0, 1.0]]
+
+
+def _mat(pl):
+    o, x, y, z = pl
+    return [[x[0], y[0], z[0], o[0]], [x[1], y[1], z[1], o[1]], [x[2], y[2], z[2], o[2]], [0, 0, 0, 1.0]]
+
+
+def _mmul(A, B):
+    return [[sum(A[i][k] * B[k][j] for k in range(4)) for j in range(4)] for i in range(4)]
+
+
+def _minv(M):
+    R = [[M[j][i] for j in range(3)] for i in range(3)]
+    t = [-sum(R[i][k] * M[k][3] for k in range(3)) for i in range(3)]
+    return [R[0] + [t[0]], R[1] + [t[1]], R[2] + [t[2]], [0, 0, 0, 1.0]]
 
 
 def _seg_to_2d(seg, O, u, v, n):
@@ -504,6 +555,7 @@ def analyze_solid(ex, name, faces, axis=None, flip=False):
     part.thickness = hi - lo
     u, v = _plane_frame(n)
     O = v_mul(n, hi)              # Z0＝頂面
+    part.frame = [u, v, n, O]      # 零件 2D（x, y, z≤0）→ 實體座標：O + x·u + y·v + z·n
     def to2d(loops):
         res = []
         for segs, outer in loops:
@@ -561,13 +613,17 @@ def load_step(path_or_text, name=None, orient=None):
     for i, (eid, sname, faces) in enumerate(sols):
         nm = base if len(sols) == 1 else f'{base}-{i + 1}'
         qty = 1
+        W = [_I4]
         if eid in prod and prod[eid][0]:                 # 組合件：用零件名稱、用了幾次＝數量
-            pn, qty, pd = prod[eid]
+            pn, qty, pd, W = prod[eid]
             seen_pd[pd] = seen_pd.get(pd, 0) + 1
             nm = pn if per_pd[pd] == 1 else f'{pn}-{seen_pd[pd]}'
         ax, fl = (orient or {}).get(i, (None, False))
         pt = analyze_solid(ex, nm, faces, ax, fl)
         pt.solid = i; pt.qty = qty
+        if getattr(pt, 'frame', None):                   # 在組合件裡的位置：零件 2D → 組合件 3D（每個用到的地方一個）
+            u, v, nn, O = pt.frame; F = [[u[0], v[0], nn[0], O[0]], [u[1], v[1], nn[1], O[1]], [u[2], v[2], nn[2], O[2]], [0, 0, 0, 1.0]]
+            pt.place = [[round(x, 5) for row in _mmul(Wm, F)[:3] for x in row] for Wm in W]
         if pt.through: parts.append(pt)
     return _merge_same(parts)
 
@@ -578,6 +634,8 @@ def _merge_same(parts):
     for p in parts:
         bx = p.bbox if getattr(p, 'bbox', None) else (0, 0, 0, 0)
         k = (p.name, round(p.thickness or 0, 2), round(bx[2] - bx[0], 2), round(bx[3] - bx[1], 2), len(p.through), len(p.pockets or []))
-        if k in key: key[k].qty = getattr(key[k], 'qty', 1) + getattr(p, 'qty', 1); continue
+        if k in key:
+            key[k].qty = getattr(key[k], 'qty', 1) + getattr(p, 'qty', 1)
+            key[k].place = (getattr(key[k], 'place', None) or []) + (getattr(p, 'place', None) or []); continue
         key[k] = p; out.append(p)
     return out

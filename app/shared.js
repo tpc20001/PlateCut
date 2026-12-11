@@ -15,32 +15,47 @@ function outlineSvg(p, w = 84, h = 60) {
   const P = pl => pl.map(([x, y]) => `${((x - x0) * k + 4).toFixed(1)},${(h - 4 - (y - y0) * k).toFixed(1)}`).join(' ');
   return `<svg viewBox="0 0 ${w} ${h}">${p.outline.map(pl => `<polygon points="${P(pl)}" fill="none" stroke="#c4cdd8" stroke-width="1"/>`).join('')}${(p.pocket_outline || []).map(pl => `<polygon points="${P(pl)}" fill="#43d9ff22" stroke="#43d9ff" stroke-width=".8"/>`).join('')}</svg>`;
 }
-function sheetSvg(s, sh) {
-  const pad = 6, L = sh.L, W = sh.W;
-  let g = `<rect x="0" y="${-W}" width="${L}" height="${W}" fill="#1b232d" stroke="#5a6676" stroke-width=".6"/>`;
+/* 排版圖的看法：'frame'＝機台框（固定大小，預設 400×300，每片同比例）、'range'＝放大到加工範圍、'sheet'＝整片板（存 JPG 用） */
+function machine() { const m = LS.get('machine', [400, 300]); return [+m[0] || 400, +m[1] || 300] }
+function sheetView() { return LS.get('sheetView', 'frame') }
+function viewBar() { const v = sheetView(), [mx, my] = machine();
+  return `<div class="vbar"><button class="b sm${v === 'frame' ? ' on' : ''}" data-sv="frame" title="每片都畫在同樣大小的機台框裡">🔲 機台框 ${mx}×${my}</button><button class="b sm${v === 'range' ? ' on' : ''}" data-sv="range" title="放大到加工範圍">🔍 加工範圍</button><button class="b sm" id="svM" title="改機台大小">✎</button></div>` }
+function bindViewBar(redraw) {
+  $$('[data-sv]').forEach(b => b.onclick = () => { LS.set('sheetView', b.dataset.sv); redraw() });
+  if ($('#svM')) $('#svM').onclick = () => { const [mx, my] = machine(); const t = prompt('機台大小 X × Y（mm）', `${mx} x ${my}`); if (!t) return; const n = t.split(/[^\d.]+/).map(Number).filter(v => v > 0); if (n.length >= 2) { LS.set('machine', [n[0], n[1]]); redraw() } };
+}
+function sheetSvg(s, sh, mode) {
+  const pad = 6, L = sh.L, W = sh.W; mode = mode || sheetView();
+  let g = '';
+  const [mx, my] = machine();
+  if (mode === 'frame') g += `<rect x="0" y="${-my}" width="${mx}" height="${my}" fill="none" stroke="#43d9ff55" stroke-width=".8" stroke-dasharray="4 3"/>`;
+  g += `<rect x="0" y="${-W}" width="${L}" height="${W}" fill="#1b232d" stroke="#5a6676" stroke-width=".6"/>`;
   for (const p of s.parts) for (const pa of p.paths) g += `<polygon points="${pa.map(([x, y]) => `${x.toFixed(2)},${(-y).toFixed(2)}`).join(' ')}" fill="none" stroke="#c4cdd8" stroke-width=".35"/>`;
   s.parts.forEach((p, i) => { const r = s.rects[i]; g += `<text x="${(r[0] + r[2]) / 2}" y="${-(r[1] + r[3]) / 2}" font-size="${Math.max(3, Math.min(8, (r[2] - r[0]) / 8))}" fill="#43d9ff" text-anchor="middle" dominant-baseline="middle" opacity=".85">${i + 1}</text>` });
   if (s.trim && s.trim.path) g += `<polyline points="${s.trim.path.map(([x, y]) => `${x},${-y}`).join(' ')}" fill="none" stroke="#e51e63" stroke-width="1.2" stroke-dasharray="3 2"/>`;
   const D = S.draw[String(s.index)];
   if (D && D.length) g += `<polyline points="${D.map(([x, y]) => `${x},${-y}`).join(' ')}" fill="none" stroke="#f0ad4e" stroke-width="1" opacity="${S.drawing === String(s.index) ? 1 : .45}"/>` + D.map(([x, y]) => `<circle cx="${x}" cy="${-y}" r="1.8" fill="#f0ad4e"/>`).join('');
   g += `<circle cx="0" cy="0" r="2" fill="#45d483"/><text x="3" y="-3" font-size="5" fill="#45d483">0,0</text>`;
-  return `<svg data-sheet="${s.index}" viewBox="${-pad} ${-W - pad} ${L + 2 * pad} ${W + 2 * pad}" style="${S.drawing === String(s.index) ? 'outline:2px solid #f0ad4e;cursor:crosshair' : ''}">${g}</svg>`;
+  let vb = [-pad, -W - pad, L + 2 * pad, W + 2 * pad];
+  if (mode === 'frame') { const X = Math.max(L, mx), Y = Math.max(W, my); vb = [-pad, -Y - pad, X + 2 * pad, Y + 2 * pad] }
+  else if (mode === 'range') { const rs = s.rects || []; if (rs.length) { const x0 = Math.min(...rs.map(r => r[0])), y0 = Math.min(...rs.map(r => r[1])), x1 = Math.max(...rs.map(r => r[2]), ...(s.trim && s.trim.path ? s.trim.path.map(p => Math.min(p[0], L)) : [])), y1 = Math.max(...rs.map(r => r[3]), ...(s.trim && s.trim.path ? s.trim.path.map(p => Math.min(p[1], W)) : [])), q = Math.max(4, (x1 - x0) * 0.03); vb = [Math.min(x0, 0) - q, -y1 - q, x1 - Math.min(x0, 0) + 2 * q, y1 - Math.min(y0, 0) + 2 * q] } }
+  return `<svg data-sheet="${s.index}" data-mode="${mode}" viewBox="${vb.join(' ')}" style="${S.drawing === String(s.index) ? 'outline:2px solid #f0ad4e;cursor:crosshair' : ''}">${g}</svg>`;
 }
 
 /* ------------------------------------------------------------ 💾 存檔（NC＋同檔名 JPG 排版圖） */
 async function sheetJpg(idx) {
-  const s = S.res && S.res.result.sheets[idx], svg = document.querySelector(`svg[data-sheet="${idx + 1}"]`); if (!s || !svg) return '';
+  const s = S.res && S.res.result.sheets[idx]; if (!s) return ''; const svg = new DOMParser().parseFromString(sheetSvg(s, S.res.sheet, 'sheet').replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"'), 'image/svg+xml').documentElement;
   try {
     const r = S.res, m = r.mat || {}, sh = s.T ? Object.assign({}, r.sheet, { T: s.T }) : r.sheet;
     // 範圍：L 形（或直切）裁板線切下來的那塊 X × Y；沒有裁板就用刀路範圍；Z＝板厚
     let X = s.range ? s.range[2] : sh.L, Y = s.range ? s.range[3] : sh.W;
     if (s.trim && s.trim.path) { const px = s.trim.path.map(p => p[0]).filter(v => v > 0 && v < sh.L), py = s.trim.path.map(p => p[1]).filter(v => v > 0 && v < sh.W); X = px.length ? Math.max(...px) : sh.L; Y = py.length ? Math.max(...py) : sh.W }
-    const vb = svg.viewBox.baseVal, Wd = 1600, Hd = Math.round(Wd * vb.height / vb.width), top = 64, rowH = 44;
+    const vbn = svg.getAttribute('viewBox').split(/[ ,]+/).map(Number), vb = { width: vbn[2], height: vbn[3] }, Wd = 1600, Hd = Math.round(Wd * vb.height / vb.width), top = 64, rowH = 44;
     const rows = [['檔名', s.saved || s.file, '', ''], ['X（長）', `${X.toFixed(2)} mm`, '板材', `${sh.L} × ${sh.W} × ${sh.T}`], ['Y（寬）', `${Y.toFixed(2)} mm`, '數量', `${s.count} 個`],
       ['Z（厚 T）', `${(+sh.T).toFixed(2)} mm`, '刀具／材料', `${r.tool.id} Ø${r.tool.dia}　${r.mat_name}`], ['裁板', s.trim ? s.trim.kind : '不裁', '轉速／進給／下刀', `S${m.rpm}　F${m.feed}　F${m.plunge}　每層≤${m.step}`],
       ['時間', fmtT(s.stats.time_s), '日期', new Date().toLocaleString()]];
     if (r.result && r.result.how) rows.splice(5, 0, ['排法', r.result.how, '間距／離板邊', `${r.result.spacing != null ? r.result.spacing : ''}`]);
-    const src = new XMLSerializer().serializeToString(svg).replace('<svg', `<svg xmlns="http://www.w3.org/2000/svg" width="${Wd}" height="${Hd}"`);
+    let src = new XMLSerializer().serializeToString(svg); if (!/xmlns=/.test(src.slice(0, 200))) src = src.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"'); src = src.replace('<svg', `<svg width="${Wd}" height="${Hd}"`);
     const img = new Image(); await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(src) });
     const c = document.createElement('canvas'); c.width = Wd; c.height = top + Hd + 20 + rows.length * rowH + 20; const x = c.getContext('2d');
     x.fillStyle = '#0e1116'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, top, Wd, Hd);
@@ -258,9 +273,144 @@ function view3d(p) {
   cv.onpointerup = cv.onpointercancel = e => { pts.delete(e.pointerId); S.pd = 0; if (!pts.size) drag = null };
   cv.onwheel = e => { e.preventDefault(); zoom = Math.max(.3, Math.min(6, zoom * (e.deltaY < 0 ? 1.12 : 0.89))); draw() };
   const re = async (axis, flip) => { const j = await PCX.orient(p.id, axis, flip); if (!j.ok) return toast('❌ ' + j.message);
-    const i = S.parts.findIndex(x => x.id === p.id); j.part.qty = S.parts[i].qty; j.part.rot90 = S.parts[i].rot90; j.part.ask = []; S.parts[i] = j.part; drawParts(); view3d(j.part) };
+    const i = S.parts.findIndex(x => x.id === p.id); j.part.qty = S.parts[i].qty; j.part.rot90 = S.parts[i].rot90; j.part.ask = []; S.parts[i] = j.part;
+    for (const A of S.asm || []) { const k = A.parts.findIndex(x => x.id === p.id); if (k >= 0) { j.part.place = j.part.place || A.parts[k].place; A.parts[k] = j.part; if (A.sel[p.id]) A.sel[j.part.id] = A.sel[p.id] } }
+    drawParts(); view3d(j.part) };
   $('#flip').onclick = () => re(p.axis || 0, !p.flipped);
   if ($('#axis')) $('#axis').onclick = () => re(((p.axis || 0) + 1) % p.axes, false);
   $('#ok3').onclick = () => { const i = S.parts.findIndex(x => x.id === p.id); if (i >= 0) S.parts[i].ask = []; closeModal(); drawParts() };
 }
 
+
+/* ------------------------------------------------------------ 🧩 組合件：3D → 爆炸 → 攤平；零件清單（要不要、數量）→ 確定匯入左邊 */
+function asmIs(j) { return !j.dxf && j.parts.some(p => p.place && p.place.length) && (j.parts.length > 1 || j.parts.some(p => p.qty > 1)) }
+function asmView(A, onOK) {
+  const PAL = [[229, 30, 99], [67, 217, 255], [69, 212, 131], [240, 173, 78], [170, 120, 255], [255, 120, 80], [90, 160, 255], [220, 220, 90], [255, 105, 180], [80, 220, 200]];
+  const P = A.parts.filter(p => p.place && p.place.length);
+  const sel = A.sel; for (const p of A.parts) if (!sel[p.id]) sel[p.id] = { on: true, qty: p.qty || 1 };
+  const Ts = [...new Set(A.parts.map(p => p.thickness))].sort((a, b) => a - b);
+  A.open = A.open || {};
+  const gsum = T => { const ps = A.parts.filter(p => p.thickness === T && sel[p.id].on); return `${ps.length} 種，一套 ${ps.reduce((a, p) => a + sel[p.id].qty, 0)} 片` };
+  const list = () => Ts.map(T => `<details class="ag" data-gt="${T}" ${A.open[T] !== false ? 'open' : ''}><summary><b>${T > 0 ? T + ' mm' : '板厚＝板材'}</b>　<span class="mut" data-gs="${T}">${gsum(T)}</span></summary>` + A.parts.map((p, i) => p.thickness !== T ? '' : `<div class="arow${sel[p.id].on ? '' : ' off'}" data-ai="${i}">
+      <input type="checkbox" class="ck" data-on="${i}" ${sel[p.id].on ? 'checked' : ''}><span class="sw" style="background:rgb(${PAL[i % PAL.length]})"></span>
+      <span class="an">${esc(p.name)}<small>${(p.bbox[2] - p.bbox[0]).toFixed(1)} × ${(p.bbox[3] - p.bbox[1]).toFixed(1)}${p.place ? `　組合件裡 ${p.place.length} 個` : ''}</small></span>
+      <span class="qty"><button data-aq="${i}" data-d="-1">−</button><input data-av="${i}" inputmode="numeric" value="${sel[p.id].qty}"><button data-aq="${i}" data-d="1">＋</button></span><button class="b sm" data-solo="${i}" title="單獨看這個零件">🔍</button></div>`).join('') + '</details>').join('');
+  modal(`<h2>🧩 ${esc(A.name)}</h2>
+    <div class="asm"><div class="a3"><canvas class="sim" id="c3" style="height:min(56vh,520px)"></canvas>
+      <div class="row" style="margin-top:8px;gap:10px"><span class="mut">組合</span><input type="range" id="ex" min="0" max="100" value="0" style="flex:1"><span class="mut">爆炸</span><span class="mut">攤平</span><button class="b sm" id="aBack" hidden>↩ 回組合件</button></div>
+      <div class="mut" style="font-size:12px">拖曳旋轉、滾輪／兩指縮放；點清單的零件會亮起來。</div></div>
+    <div class="al"><div class="row" style="justify-content:space-between;margin-bottom:6px;gap:6px;flex-wrap:wrap"><b>零件清單</b><span><button class="b sm" id="aOpen">全部展開</button> <button class="b sm" id="aFold">全部收合</button> <button class="b sm" id="aAll">全選</button> <button class="b sm" id="aNone">全不選</button></span></div>
+      <div id="alist">${list()}</div>
+      <div class="row" style="margin-top:10px;justify-content:space-between;gap:8px;flex-wrap:wrap"><label class="f" style="align-items:center;gap:6px">套數<span class="qty"><button id="aSm">−</button><input id="aSets" inputmode="numeric" value="${Math.max(1, +((S.form || {}).sets) || 1)}"><button id="aSp">＋</button></span></label><span class="mut" id="aSum"></span><button class="b acc" id="aOK">✔ 確定（匯入左邊）</button></div></div></div>`, true);
+  const cv = $('#c3'), ctx = cv.getContext('2d');
+  let yaw = -0.7, pitch = 0.55, zoom = 1, ex = 0, hi = -1;
+  // 每個零件的外形（點數太多就抽稀）
+  const thin = pl => { const k = Math.max(1, Math.ceil(pl.length / 72)); return pl.filter((_, i) => i % k === 0) };
+  const geo = P.map(p => ({ p, i: A.parts.indexOf(p), loops: p.outline.map(thin), T: p.thickness || 1, cx: (p.bbox[0] + p.bbox[2]) / 2, cy: (p.bbox[1] + p.bbox[3]) / 2 }));
+  const mul = (m, x, y, z) => [m[0] * x + m[1] * y + m[2] * z + m[3], m[4] * x + m[5] * y + m[6] * z + m[7], m[8] * x + m[9] * y + m[10] * z + m[11]];
+  let inst = []; for (const g of geo) for (const m of g.p.place) inst.push({ g, m, c: mul(m, g.cx, g.cy, -g.T / 2) });
+  let C = [0, 1, 2].map(k => inst.reduce((a, q) => a + q.c[k], 0) / inst.length);
+  let Rr = 1; for (const q of inst) Rr = Math.max(Rr, Math.hypot(q.c[0] - C[0], q.c[1] - C[1], q.c[2] - C[2]) + Math.hypot(q.g.p.bbox[2] - q.g.p.bbox[0], q.g.p.bbox[3] - q.g.p.bbox[1]) / 2);
+  // 攤平：依板厚、零件排成一排一排（平放在地上）
+  { const gap = Rr * 0.06; let ord = inst.slice().sort((a, b) => a.g.T - b.g.T || a.g.i - b.g.i), area = ord.reduce((a, q) => a + (q.g.p.bbox[2] - q.g.p.bbox[0] + gap) * (q.g.p.bbox[3] - q.g.p.bbox[1] + gap), 0);
+    const rowW = Math.max(Math.sqrt(area) * 1.4, ...ord.map(q => q.g.p.bbox[2] - q.g.p.bbox[0])); let x = 0, y = 0, rh = 0, lastT = null, W = 0;
+    for (const q of ord) { const w = q.g.p.bbox[2] - q.g.p.bbox[0], h = q.g.p.bbox[3] - q.g.p.bbox[1];
+      if (x > 0 && (x + w > rowW || q.g.T !== lastT)) { x = 0; y += rh + gap * (q.g.T !== lastT ? 2.5 : 1); rh = 0 }
+      q.fx = x + w / 2; q.fy = y + h / 2; x += w + gap; rh = Math.max(rh, h); lastT = q.g.T; W = Math.max(W, x) }
+    const H = y + rh; for (const q of ord) { q.fx += C[0] - W / 2; q.fy = C[1] + H / 2 - q.fy }
+    Rr = Math.max(Rr, Math.hypot(W, H) / 2) }
+  const ALL = { inst, C, Rr }; let solo = -1;
+  function soloOn(i) {
+    const g = geo.find(g => g.i === i); if (!g) return;
+    if (solo === i) return soloOff();
+    solo = i; inst = [{ g, m: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], c: [g.cx, g.cy, -g.T / 2], fx: g.cx, fy: g.cy }]; C = inst[0].c;
+    Rr = Math.hypot(g.p.bbox[2] - g.p.bbox[0], g.p.bbox[3] - g.p.bbox[1]) / 2 * 1.05; ex = 0; zoom = 1; $('#ex').value = 0; $('#ex').disabled = true; $('#aBack').hidden = false; draw()
+  }
+  function soloOff() { solo = -1; ({ inst, C, Rr } = ALL); $('#ex').disabled = false; $('#aBack').hidden = true; draw() }
+  function vert(q, x, y, z) {
+    const a = mul(q.m, x, y, z), e1 = Math.min(1, ex / 0.5), e2 = Math.max(0, (ex - 0.5) / 0.5), k = 1.2 * e1;
+    const b = [a[0] + (q.c[0] - C[0]) * k, a[1] + (q.c[1] - C[1]) * k, a[2] + (q.c[2] - C[2]) * k];
+    if (!e2) return b;
+    const f = [x - q.g.cx + q.fx, y - q.g.cy + q.fy, C[2] - Rr * 0.3 + z + q.g.T];
+    return [b[0] + (f[0] - b[0]) * e2, b[1] + (f[1] - b[1]) * e2, b[2] + (f[2] - b[2]) * e2];
+  }
+  function proj(v) {
+    const x = v[0] - fitC[0], y = v[1] - fitC[1], z = v[2] - fitC[2], cyw = Math.cos(yaw), syw = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const X = x * cyw - y * syw, Y = x * syw + y * cyw, Y2 = Y * cp - z * sp, Z2 = Y * sp + z * cp, s = Math.min(cv.width, cv.height) / (2.1 * fitR) * zoom;
+    return [cv.width / 2 + X * s, cv.height / 2 - Z2 * s, Y2];
+  }
+  const L3 = [0.4, -0.5, 0.77]; let fitC = C, fitR = Rr;
+  function draw() {
+    cv.width = cv.clientWidth * devicePixelRatio; cv.height = cv.clientHeight * devicePixelRatio;
+    ctx.fillStyle = '#0b0f14'; ctx.fillRect(0, 0, cv.width, cv.height);
+    { const cs = inst.map(q => [vert(q, q.g.cx, q.g.cy, -q.g.T / 2), Math.hypot(q.g.p.bbox[2] - q.g.p.bbox[0], q.g.p.bbox[3] - q.g.p.bbox[1]) / 2]);   // 自動對準目前的範圍
+      const cc = [0, 1, 2].map(k => cs.reduce((a, c) => a + c[0][k], 0) / cs.length); fitC = cc; fitR = Math.max(...cs.map(([c, r]) => Math.hypot(c[0] - cc[0], c[1] - cc[1], c[2] - cc[2]) + r)) }
+    const F = [];
+    for (const q of inst) {
+      const on = sel[q.g.p.id].on || solo >= 0, col = PAL[q.g.i % PAL.length], hl = q.g.i === hi;
+      const tops = q.g.loops.map(pl => pl.map(([x, y]) => vert(q, x, y, 0))), bots = q.g.loops.map(pl => pl.map(([x, y]) => vert(q, x, y, -q.g.T)));
+      const face = (pts3, holes) => { const pr = pts3.map(pl => pl.map(proj)); const all = pr.flat();
+        const a = pts3[0][0], b = pts3[0][Math.floor(pts3[0].length / 3)] || a, c = pts3[0][Math.floor(pts3[0].length * 2 / 3)] || a;
+        const n = [(b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]), (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]), (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])], nl = Math.hypot(...n) || 1;
+        F.push({ d: all.reduce((s, v) => s + v[2], 0) / all.length, pr, col, on, hl, sh: 0.55 + 0.45 * Math.abs((n[0] * L3[0] + n[1] * L3[1] + n[2] * L3[2]) / nl) }) };
+      face(tops); face(bots);
+      for (let li = 0; li < q.g.loops.length; li++) { const t = tops[li], b = bots[li]; for (let k = 0; k < t.length; k++) { const k2 = (k + 1) % t.length; face([[t[k], t[k2], b[k2], b[k]]]) } }
+    }
+    F.sort((a, b) => b.d - a.d);
+    for (const f of F) {
+      ctx.beginPath(); for (const pl of f.pr) { pl.forEach((v, i) => i ? ctx.lineTo(v[0], v[1]) : ctx.moveTo(v[0], v[1])); ctx.closePath() }
+      const [r, g, b] = f.on ? f.col : [120, 128, 140], s = f.sh * (f.hl ? 1.25 : 1);
+      ctx.globalAlpha = f.on ? 1 : 0.28; ctx.fillStyle = `rgb(${Math.min(255, r * s) | 0},${Math.min(255, g * s) | 0},${Math.min(255, b * s) | 0})`; ctx.fill('evenodd');
+      ctx.strokeStyle = f.hl ? '#fff' : '#0b0f1488'; ctx.lineWidth = f.hl ? 1.5 : 1; ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+  const sets = () => Math.max(1, parseInt($('#aSets').value) || 1);
+  const sum = () => { const on = A.parts.filter(p => sel[p.id].on), n = on.reduce((a, p) => a + sel[p.id].qty, 0); $('#aSum').textContent = `一套 ${n} 片${sets() > 1 ? `，${sets()} 套共 ${n * sets()} 片` : ''}`; for (const T of Ts) { const e = $(`[data-gs="${T}"]`); if (e) e.textContent = gsum(T) } };
+  function bind() {
+    $$('[data-on]').forEach(e => e.onchange = () => { const p = A.parts[+e.dataset.on]; sel[p.id].on = e.checked; e.closest('.arow').classList.toggle('off', !e.checked); sum(); draw() });
+    $$('[data-av]').forEach(e => e.oninput = () => { const p = A.parts[+e.dataset.av]; sel[p.id].qty = Math.max(0, parseInt(e.value) || 0); sum() });
+    $$('[data-aq]').forEach(e => e.onclick = () => { const p = A.parts[+e.dataset.aq]; sel[p.id].qty = Math.max(0, sel[p.id].qty + +e.dataset.d); $(`[data-av="${e.dataset.aq}"]`).value = sel[p.id].qty; sum() });
+    $$('.arow').forEach(e => { e.onmouseenter = () => { hi = +e.dataset.ai; draw() }; e.onmouseleave = () => { hi = -1; draw() };
+      e.querySelector('.an').onclick = () => { hi = hi === +e.dataset.ai ? -1 : +e.dataset.ai; draw() } });
+    $$('[data-solo]').forEach(e => e.onclick = () => soloOn(+e.dataset.solo));
+    $$('details.ag').forEach(d => d.ontoggle = () => { A.open[d.dataset.gt] = d.open });
+  }
+  bind(); sum(); draw();
+  const all = on => { for (const p of A.parts) sel[p.id].on = on; $('#alist').innerHTML = list(); bind(); sum(); draw() };
+  $('#aAll').onclick = () => all(true); $('#aNone').onclick = () => all(false);
+  const fold = o => { for (const T of Ts) A.open[T] = o; $$('details.ag').forEach(d => d.open = o) };
+  $('#aOpen').onclick = () => fold(true); $('#aFold').onclick = () => fold(false);
+  $('#aSets').oninput = sum; $("#aSm").onclick = () => { $('#aSets').value = Math.max(1, sets() - 1); sum() }; $("#aSp").onclick = () => { $('#aSets').value = sets() + 1; sum() };
+  $('#aBack').onclick = soloOff;
+  $('#ex').oninput = e => { ex = e.target.value / 100; draw() };
+  let drag = null, pts = new Map(), pd = 0;
+  cv.onpointerdown = e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); drag = [e.clientX, e.clientY, yaw, pitch] };
+  cv.onpointermove = e => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pd) zoom = Math.max(.3, Math.min(8, zoom * d / pd)); pd = d; draw(); return }
+    if (drag) { yaw = drag[2] + (e.clientX - drag[0]) * 0.01; pitch = Math.max(-1.5, Math.min(1.5, drag[3] + (e.clientY - drag[1]) * 0.01)); draw() } };
+  cv.onpointerup = cv.onpointercancel = e => { pts.delete(e.pointerId); pd = 0; if (!pts.size) drag = null };
+  cv.onwheel = e => { e.preventDefault(); zoom = Math.max(.3, Math.min(8, zoom * (e.deltaY < 0 ? 1.12 : 0.89))); draw() };
+  $('#aOK').onclick = () => { A.sets = sets(); closeModal(); onOK(A) };
+  // 打開時自己爆炸一次（看得出有哪些零件），停在一半
+  let t0 = null; const anim = ts => { if (!$('#c3') || solo >= 0) return; t0 = t0 || ts; const k = Math.min(1, (ts - t0) / 1400); ex = 0.5 * (1 - Math.pow(1 - k, 3)); $('#ex').value = ex * 100; draw(); if (k < 1) requestAnimationFrame(anim) };
+  setTimeout(() => requestAnimationFrame(anim), 500);
+}
+
+/* 排版圖：滾輪縮放（以游標為中心）、拖曳平移、兩指縮放、點兩下回原狀；有拖動就不算點擊 */
+function svgNav(svg) {
+  const vb0 = svg.getAttribute('viewBox'); let v = vb0.split(/[ ,]+/).map(Number);
+  const set = () => svg.setAttribute('viewBox', v.map(x => x.toFixed(3)).join(' '));
+  const at = (cx, cy) => { const r = svg.getBoundingClientRect(), s = Math.max(v[2] / r.width, v[3] / r.height), ox = (r.width - v[2] / s) / 2, oy = (r.height - v[3] / s) / 2; return [v[0] + (cx - r.left - ox) * s, v[1] + (cy - r.top - oy) * s, s] };
+  const zoomAt = (cx, cy, k) => { const [x, y] = at(cx, cy); v = [x - (x - v[0]) * k, y - (y - v[1]) * k, v[2] * k, v[3] * k]; set() };
+  svg.addEventListener('wheel', e => { e.preventDefault(); zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 0.85 : 1 / 0.85) }, { passive: false });
+  const pts = new Map(); let last = null, pd = 0;
+  svg.addEventListener('pointerdown', e => { if (S.drawing === svg.dataset.sheet) return; pts.set(e.pointerId, [e.clientX, e.clientY]); last = [e.clientX, e.clientY]; svg._moved = 0; try { svg.setPointerCapture(e.pointerId) } catch (_) { } });
+  svg.addEventListener('pointermove', e => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pd) zoomAt((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, pd / d); pd = d; svg._moved = 99; return }
+    if (pts.size === 1 && (e.pointerType === 'mouse' || svg.dataset.zoomed)) { const s = at(0, 0)[2], dx = e.clientX - last[0], dy = e.clientY - last[1]; svg._moved += Math.abs(dx) + Math.abs(dy); if (svg._moved > 4) { v[0] -= dx * s; v[1] -= dy * s; set() } }
+    last = [e.clientX, e.clientY] });
+  const up = e => { pts.delete(e.pointerId); pd = 0; if (svg.getAttribute('viewBox') !== vb0) svg.dataset.zoomed = 1 };
+  svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', up);
+  svg.addEventListener('dblclick', e => { e.preventDefault(); v = vb0.split(/[ ,]+/).map(Number); set(); delete svg.dataset.zoomed });
+}
