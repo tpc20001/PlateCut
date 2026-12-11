@@ -3,7 +3,7 @@
    計算核心＝PlateCut 電腦版同一份 Python（Pyodide，worker.js）；共用視窗在 shared.js */
 const VER = window.PC_VERSION || 'dev';
 const PY_FILES = ['engine.py', 'core_api.py', 'cfg.py', 'step2d.py', 'dxf2d.py', 'geom.py', 'cam.py', 'job.py', 'sim.py'];
-const S = { parts: [], res: null, draw: {}, cfg: null, form: null, seq: 0, busy: false };
+const S = { parts: [], files: [], res: null, draw: {}, cfg: null, form: null, seq: 0, busy: false };
 
 /* ------------------------------------------------------------ 計算核心 */
 const ENG = (() => {
@@ -34,10 +34,44 @@ const ENG = (() => {
 function engPill(t, bad) { const e = $('#eng'); if (!e) return; e.textContent = t; e.className = 'pill' + (bad ? ' e' : ''); if (bad) e.onclick = () => location.reload() }
 const PCX = {      // shared.js 的視窗要資料時走這裡
   dxfView: fid => ENG.call('dxf_view', { fid }),
-  dxfSet: (fid, status) => ENG.call('dxf_set', { fid, status }),
+  dxfSet: async (fid, status) => { const r = await ENG.call('dxf_set', { fid, status }); const F = S.files.find(x => x.fid === fid); if (r.ok && F) F.status = status; return r },
   sim: (box, ref) => ENG.call('sim', { ref, rapid: S.cfg.cam.rapid, tools: S.cfg.tools }),
-  orient: (id, axis, flip) => ENG.call('orient', { id, axis, flip }),
+  orient: async (id, axis, flip) => { const r = await ENG.call('orient', { id, axis, flip }); const p = S.parts.find(x => x.id === id), F = p && S.files.find(x => x.fid === p.fid);
+    if (r.ok && F) (F.orient = F.orient || {})[p.solid] = [axis, flip]; return r },
 };
+
+/* ------------------------------------------------------------ 手機：網頁被瀏覽器丟掉再載回 → 接回（自己按重新整理＝全新） */
+const SESS = 'pc_sess', SESS_MAX = 3.5e6;
+function b64(buf) { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s) }
+function unb64(s) { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u.buffer }
+function sessSave(how) {
+  try {
+    if (!S.form) return;
+    let size = 0; const files = S.files.filter(F => S.parts.some(p => p.fid === F.fid)).map(F => { size += F.b64 ? F.b64.length : 0; return F });
+    if (size > SESS_MAX) return sessionStorage.removeItem(SESS);
+    const parts = S.parts.filter(p => !p.err && !p.busy).map(p => ({ fi: files.findIndex(F => F.fid === p.fid), solid: p.solid, qty: p.qty, rot90: p.rot90 !== false }));
+    sessionStorage.setItem(SESS, JSON.stringify({ t: Date.now(), how, form: S.form, files: files.map(F => ({ name: F.name, b64: F.b64, status: F.status, orient: F.orient })), parts }));
+  } catch (e) { try { sessionStorage.removeItem(SESS) } catch (_) { } }
+}
+async function sessRestore() {
+  let d; try { d = JSON.parse(sessionStorage.getItem(SESS) || 'null') } catch (e) { d = null }
+  if (!d || !d.files || !d.files.length) return;
+  const nav = (performance.getEntriesByType('navigation')[0] || {}).type;
+  if (nav === 'reload' && d.how === 'unload' && Date.now() - d.t < 8000) { sessionStorage.removeItem(SESS); return }   // 自己按重新整理＝全新
+  status('⏳ 接回剛剛的檔案…');
+  Object.assign(S.form, d.form, { matOv: d.form.matOv || null }); drawSet();
+  const byFile = [];
+  for (const F of d.files) {
+    const j = await ENG.call('load', { name: F.name }, unb64(F.b64)); if (!j.ok) { byFile.push([]); continue }
+    const rec = { name: F.name, b64: F.b64, fid: j.dxf || j.parts[0].fid, status: null, orient: {} }; S.files.push(rec);
+    let parts = j.parts;
+    if (j.dxf && F.status) { const r = await PCX.dxfSet(j.dxf, F.status); if (r.ok) parts = r.parts }
+    for (const [solid, [axis, flip]] of Object.entries(F.orient || {})) { const p = parts.find(x => String(x.solid) === solid); if (!p) continue; const r = await PCX.orient(p.id, axis, flip); if (r.ok) parts[parts.indexOf(p)] = r.part }
+    byFile.push(parts);
+  }
+  for (const q of d.parts) { const p = (byFile[q.fi] || []).find(x => x.solid === q.solid); if (p && !S.parts.includes(p)) { p.qty = q.qty; p.rot90 = q.rot90; p.ask = []; S.parts.push(p) } }
+  drawParts(); toast('↩ 接回剛剛的檔案');
+}
 
 /* ------------------------------------------------------------ 設定（這台瀏覽器只記：板材、刀具、材料參數、間距） */
 function loadForm(d) {
@@ -111,8 +145,9 @@ async function addFiles(list) {
   for (const file of files) {
     if (file.size > 60e6) { toast(`❌ ${file.name} 太大（${(file.size / 1e6).toFixed(0)} MB）`, 5000); continue }
     const ph = { id: 'tmp' + (++S.seq), name: file.name, busy: true, qty: 1 }; S.parts.push(ph); drawParts();
-    let j;
-    try { j = await ENG.call('load', { name: file.name }, await file.arrayBuffer()) } catch (e) { j = { ok: false, message: String(e.message || e) } }
+    let j, buf;
+    try { buf = await file.arrayBuffer(); const keep = buf.byteLength < SESS_MAX * 0.7 ? b64(buf) : null; j = await ENG.call('load', { name: file.name }, buf); if (j.ok) S.files.push({ name: file.name, b64: keep, fid: j.dxf || j.parts[0].fid, status: null, orient: {} }) }
+    catch (e) { j = { ok: false, message: String(e.message || e) } }
     const i = S.parts.indexOf(ph);
     if (!j.ok) { S.parts[i] = { id: ph.id, name: file.name, err: j.message }; drawParts(); continue }
     for (const p of j.parts) { p.qty = 1; p.rot90 = true }
@@ -251,8 +286,13 @@ async function boot() {
   const t = setInterval(() => { const e = $('#eng'); if (e.textContent.startsWith('⏳')) e.title = Math.round((Date.now() - ENG.t0) / 1000) + ' 秒' }, 1000);
   try {
     const d = await ENG.call('defaults');
-    S.form = loadForm(d); drawSet(); engPill('✅ 就緒'); clearInterval(t); setTimeout(() => { $('#eng').textContent = ''; $('#eng').hidden = true }, 2500);
+    S.form = loadForm(d); drawSet(); engPill('✅ 就緒');
+    await sessRestore(); clearInterval(t); setTimeout(() => { $('#eng').textContent = ''; $('#eng').hidden = true }, 2500);
   } catch (e) { engPill('❌ 計算核心載入失敗，點這裡重試', true) }
+  let gone = false;     // pagehide 之後的 hidden 不要蓋掉「unload」
+  addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && !gone) sessSave('hide') });
+  addEventListener('pagehide', () => { gone = true; sessSave('unload') });
+  addEventListener('pageshow', e => { if (e.persisted) gone = false });
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
 }
 boot();

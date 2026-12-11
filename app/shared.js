@@ -108,7 +108,7 @@ async function dxfEdit(fid) {
   $('#dxOk').onclick = async () => {
     const r = await PCX.dxfSet(fid, st); if (!r.ok) return toast('❌ ' + r.message, 5000);
     const idx = S.parts.findIndex(p => p.fid === fid), old = S.parts.filter(p => p.fid === fid);
-    for (const p of r.parts) { const o = old.find(x => x.solid === p.solid) || old[0]; p.qty = o ? o.qty : 1 }
+    for (const p of r.parts) { const o = old.find(x => x.solid === p.solid) || old[0]; p.qty = o ? o.qty : 1; p.rot90 = o ? o.rot90 : true }
     S.parts = S.parts.filter(p => p.fid !== fid); S.parts.splice(idx < 0 ? S.parts.length : idx, 0, ...r.parts);
     S.res = null; closeModal(); drawParts(); const e = $('#res'); if (e) e.innerHTML = '';
     toast(`✅ ${r.parts.length} 個零件，${r.parts.reduce((a, p) => a + p.pockets.length, 0)} 個挖槽深度`);
@@ -252,7 +252,7 @@ function view3d(p) {
   cv.onpointerup = cv.onpointercancel = e => { pts.delete(e.pointerId); S.pd = 0; if (!pts.size) drag = null };
   cv.onwheel = e => { e.preventDefault(); zoom = Math.max(.3, Math.min(6, zoom * (e.deltaY < 0 ? 1.12 : 0.89))); draw() };
   const re = async (axis, flip) => { const j = await PCX.orient(p.id, axis, flip); if (!j.ok) return toast('❌ ' + j.message);
-    const i = S.parts.findIndex(x => x.id === p.id); j.part.qty = S.parts[i].qty; j.part.ask = []; S.parts[i] = j.part; drawParts(); view3d(j.part) };
+    const i = S.parts.findIndex(x => x.id === p.id); j.part.qty = S.parts[i].qty; j.part.rot90 = S.parts[i].rot90; j.part.ask = []; S.parts[i] = j.part; drawParts(); view3d(j.part) };
   $('#flip').onclick = () => re(p.axis || 0, !p.flipped);
   if ($('#axis')) $('#axis').onclick = () => re(((p.axis || 0) + 1) % p.axes, false);
   $('#ok3').onclick = () => { const i = S.parts.findIndex(x => x.id === p.id); if (i >= 0) S.parts[i].ask = []; closeModal(); drawParts() };

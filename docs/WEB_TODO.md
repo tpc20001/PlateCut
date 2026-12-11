@@ -142,7 +142,7 @@
 - [x] 116. 狀態列：Pyodide 載入、計算中
 - [x] 117. 鍵盤：Enter 算、Esc 關視窗
 - [x] 118. 重新整理＝全新（參考 PlateNest：只記板材、刀具、材料）
-- [ ] 119. 被手機瀏覽器丟掉再載回 → 接回（sessionStorage，參考 PlateNest）→ 之後
+- [x] 119. 被手機瀏覽器丟掉再載回 → 接回（sessionStorage，參考 PlateNest）；自己按重新整理＝全新
 - [x] 120. 錯誤一律中文、說人話
 
 ## K. 測試
