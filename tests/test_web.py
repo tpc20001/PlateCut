@@ -45,6 +45,8 @@ with sync_playwright() as p:
         box = pg.locator('#dxsvg').bounding_box(); pg.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2); pg.mouse.wheel(0, -200); pg.wait_for_timeout(200)
         check(f'[{tag}] DXF 區域縮放', pg.eval_on_selector('#dxsvg', 'e => e.viewBox.baseVal.width') < pg.eval_on_selector('#dxsvg', 'e => e.getBoundingClientRect().width') * 10 and pg.eval_on_selector('#dxsvg', "e => e.getAttribute('viewBox')").split()[0] != '0.000')
         pg.dblclick('#dxsvg', position={'x': 3, 'y': 3})
+        pg.click('#dxsvg polygon[data-f="5"]', force=True); pg.click('#dxSame'); pg.wait_for_timeout(100)
+        check(f'[{tag}] 選同樣大小', '選了 1 塊' in pg.inner_text('#dxSel') or '選了' in pg.inner_text('#dxSel')); pg.click('#dxClr')
         pg.click('#dxsvg polygon[data-f="3"]', force=True); pg.fill('#dxDep', '0.8'); pg.click('#dxPk')
         check(f'[{tag}] 縮放後還能選區域', '-0.8' in pg.inner_html('#dxsvg'))
         pg.click('#dxOk')

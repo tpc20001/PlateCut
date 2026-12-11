@@ -76,7 +76,7 @@ async function dxfEdit(fid) {
     <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px"><span id="dxSel" class="mut">還沒選</span>
       <button class="b" id="dxKeep">▢ 保留</button><button class="b" id="dxHole">◌ 挖穿</button>
       <label class="f" style="align-items:center">深度<input id="dxDep" inputmode="decimal" value="${lastDepth}" style="width:70px"></label><button class="b" id="dxPk">▼ 挖槽</button>
-      <button class="b sm" id="dxClr">取消選取</button><span style="flex:1"></span><button class="b acc" id="dxOk">✅ 套用</button></div>`, true);
+      <button class="b sm" id="dxSame" title="把形狀、大小跟已選的一樣的區域全部選起來">選同樣大小</button><button class="b sm" id="dxClr">取消選取</button><span style="flex:1"></span><button class="b acc" id="dxOk">✅ 套用</button></div>`, true);
   const draw = () => {
     $('#dxsvg').innerHTML = order.map(i => { const f = j.faces[i], s = st[i], on = sel.has(i);
       const fill = s === 'keep' ? '#c4cdd833' : s === 'hole' ? 'rgba(0,0,0,0.001)' : '#43d9ff55';
@@ -105,6 +105,11 @@ async function dxfEdit(fid) {
   $('#dxKeep').onclick = () => setSel('keep'); $('#dxHole').onclick = () => setSel('hole');
   $('#dxPk').onclick = () => { const d = num($('#dxDep').value); const T = num(S.form.T); if (!(d > 0)) return toast('深度要大於 0'); if (T > 0 && d >= T) return toast(`深度 ${d} 已經 ≥ 板厚 ${T}，要切穿請按「挖穿」`, 5000); lastDepth = d; LS.set('dxfDepth', d); setSel(d) };
   $('#dxClr').onclick = () => { sel.clear(); draw() };
+  const fsig = f => { const xs = f.poly.map(p => p[0]), ys = f.poly.map(p => p[1]); return [f.area, Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)] };
+  $('#dxSame').onclick = () => { if (!sel.size) return toast('先點一塊區域');
+    const ref = [...sel].map(i => fsig(j.faces[i])); let n = 0;
+    j.faces.forEach((f, i) => { if (sel.has(i)) return; const s = fsig(f); if (ref.some(r => Math.abs(s[0] - r[0]) <= Math.max(0.01, r[0] * 0.01) && ((Math.abs(s[1] - r[1]) < 0.05 && Math.abs(s[2] - r[2]) < 0.05) || (Math.abs(s[1] - r[2]) < 0.05 && Math.abs(s[2] - r[1]) < 0.05)))) { sel.add(i); n++ } });
+    draw(); toast(n ? `多選了 ${n} 塊一樣的` : '沒有一樣的') };
   $('#dxOk').onclick = async () => {
     const r = await PCX.dxfSet(fid, st); if (!r.ok) return toast('❌ ' + r.message, 5000);
     const idx = S.parts.findIndex(p => p.fid === fid), old = S.parts.filter(p => p.fid === fid);
