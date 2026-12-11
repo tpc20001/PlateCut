@@ -113,10 +113,13 @@ def bbox(loops):
 
 
 def transform(loop, dx=0.0, dy=0.0, rot90=False):
-    """先轉 90°（逆時針，繞原點），再平移."""
+    """先轉（逆時針，繞原點；rot90＝True／False 或角度 0／90／180／270），再平移."""
+    deg = rot_deg(rot90)
     def P(p):
         x, y = p
-        if rot90: x, y = -y, x
+        if deg == 90: x, y = -y, x
+        elif deg == 180: x, y = -x, -y
+        elif deg == 270: x, y = y, -x
         return (round(x + dx, 6), round(y + dy, 6))
     out = []
     for s in loop:
@@ -124,6 +127,22 @@ def transform(loop, dx=0.0, dy=0.0, rot90=False):
         elif s[0] == 'A': out.append(('A', P(s[1]), P(s[2]), P(s[3]), s[4]))
         else: out.append(('C', P(s[1]), s[2], s[3], P(s[4])))
     return out
+
+
+def rot_deg(rot):
+    """擺放角度：True＝90、False／None＝0，其他照數字."""
+    if rot is True: return 90
+    if not rot: return 0
+    return int(rot) % 360
+
+
+def rot_bbox(bb, rot):
+    """bbox 轉了以後的範圍（繞原點）."""
+    x0, y0, x1, y1 = bb; d = rot_deg(rot)
+    if d == 90: return (-y1, x0, -y0, x1)
+    if d == 180: return (-x1, -y1, -x0, -y0)
+    if d == 270: return (y0, -x1, y1, -x0)
+    return (x0, y0, x1, y1)
 
 
 # ------------------------------------------------------------------ 整理迴圈

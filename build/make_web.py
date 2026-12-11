@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 APP, WEB = ROOT / 'app', ROOT / 'web'
-PY = ['engine.py', 'core_api.py', 'cfg.py', 'step2d.py', 'dxf2d.py', 'geom.py', 'cam.py', 'job.py', 'sim.py']
+PY = ['engine.py', 'core_api.py', 'cfg.py', 'step2d.py', 'dxf2d.py', 'geom.py', 'cam.py', 'job.py', 'sim.py', 'nest2.py']
 
 
 def version():

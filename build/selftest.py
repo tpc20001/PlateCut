@@ -81,7 +81,18 @@ try:
         R = dxf2d.load((TESTS / 'dxf' / fn).read_bytes()); ps = dxf2d.build(R, dxf2d.default_status(R), 'X')
         got = [(round(q.bbox[2] - q.bbox[0]), round(q.bbox[3] - q.bbox[1]), len(q.through) - 1) for q in ps]
         check(f'DXF 工程圖 {fn}', got == [(ew, eh, eholes)], got)
-    sys.path.insert(0, str(TESTS)); import dxf_entities
+    # 兩個一組互扣：L 形 60×60（臂寬 15）在 600×400：方框 54 → 互扣 84，NC 檢查通過
+    sys.path.insert(0, str(TESTS)); import nest2
+    from make_dxf import dxf as mkdxf, lw as mklw
+    RL = dxf2d.load(mkdxf([mklw([(0, 0, 0), (60, 0, 0), (60, 15, 0), (15, 15, 0), (15, 60, 0), (0, 60, 0)])]).encode())
+    pL = dxf2d.build(RL, dxf2d.default_status(RL), 'L')[0].to_json(); pL['qty'] = 500
+    rb = job.run([pL], {'L': 600, 'W': 400, 'T': 2}, tool, mat, {'spacing': 3, 'margin': 3, 'interlock': False})
+    ri = job.run([pL], {'L': 600, 'W': 400, 'T': 2}, tool, mat, {'spacing': 3, 'margin': 3})
+    check('互扣：L 形一片 54 → 84', rb['sheets'][0]['count'] == 54 and ri['sheets'][0]['count'] == 84 and not ri['sheets'][0]['stats']['problems'], (rb['sheets'][0]['count'], ri['sheets'][0]['count']))
+    A = nest2.outline(pL); pr = nest2.best_pair(A, 60, 60, 3)
+    check('互扣：兩顆最短距離 ≥ 間距', pr and nest2.min_dist(A, [(60 - x + pr['dx'], 60 - y + pr['dy']) for x, y in A], 99) >= 3 - 1e-6, pr)
+    check('互扣：長方形不扣', nest2.best_pair([(0, 0), (47.3, 0), (47.3, 31.5), (0, 31.5)], 47.3, 31.5, 3) is None)
+    import dxf_entities
     for nm, raw, want in dxf_entities.cases():
         R = dxf2d.load(raw); ps = dxf2d.build(R, dxf2d.default_status(R), 'X')
         got = [(round(q.bbox[0], 2), round(q.bbox[1], 2), round(q.bbox[2] - q.bbox[0], 2), round(q.bbox[3] - q.bbox[1], 2), len(q.through) - 1) for q in ps]

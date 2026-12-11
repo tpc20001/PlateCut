@@ -30,7 +30,7 @@ sm = E('sim', {'ref': r['id'] + '/0'}); check('模擬', sm['ok'] and len(sm['sim
 # 不可以轉 90°
 r2 = E('run', dict(job, parts=[{'id': pid, 'qty': 10, 'rot90': False}], sheet={'L': 80, 'W': 300, 'T': 2}))
 r3 = E('run', dict(job, sheet={'L': 80, 'W': 300, 'T': 2}))
-check('每個零件可不可以轉 90°', r2['ok'] and r3['ok'] and all(p['rot'] is False for s in r2['result']['sheets'] for p in s['parts']), '')
+check('每個零件可不可以轉 90°', r2['ok'] and r3['ok'] and all(p['rot'] in (0, 180, False) for s in r2['result']['sheets'] for p in s['parts']) and any(p['rot'] in (90, 270, True) for s in r3['result']['sheets'] for p in s['parts']), '')
 # DXF
 dxr = (HERE / 'TEST_REGIONS.dxf').read_bytes()
 d = E('load', {'name': 'TEST_REGIONS.dxf'}, dxr); check('讀 DXF', d['ok'] and d.get('dxf') and len(d['parts']) == 2, d.get('message'))

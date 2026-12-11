@@ -1,6 +1,6 @@
 """一次工作：零件（含數量、套數）＋板材＋刀具＋材料參數 → 每片板的排版、刀路、NC、時間."""
 import math
-import cam, geom
+import cam, geom, nest2
 
 
 def run(parts, sheet, tool, mat, st, sets=1, trim=None):
@@ -30,7 +30,11 @@ def run(parts, sheet, tool, mat, st, sets=1, trim=None):
             out['warnings'].append(f'{p["name"]} 板厚 {p["thickness"]:g}，跟板材 {T:g} 不一樣 → 這片不排它')
             continue
         bx0, by0, bx1, by1 = preps[i]['bbox']
-        use.append({'id': i, 'w': bx1 - bx0, 'h': by1 - by0, 'qty': q, 'rot': bool(p.get('rot90', True))})
+        pair = None
+        if st.get('interlock', True):          # 兩個一組互扣（C 形、L 形、梯形…）
+            try: pair = nest2.best_pair(nest2.outline(p), bx1 - bx0, by1 - by0, st['spacing'])
+            except Exception: pair = None
+        use.append({'id': i, 'w': bx1 - bx0, 'h': by1 - by0, 'qty': q, 'rot': bool(p.get('rot90', True)), 'pair': pair})
     sheets, unfit = cam.nest(use, sheet, st)
     out['unfit'] = unfit
     if unfit: out['warnings'].append(f'有 {unfit} 個零件比板材還大，排不進去')
@@ -43,8 +47,8 @@ def run(parts, sheet, tool, mat, st, sets=1, trim=None):
                          'paths': [geom.poly(lp, 6) for lp, _ in pl['contour']] + [geom.poly(lp, 6) for pk in pl['pockets'] for lp, _ in pk['loops']]})
         rects = []
         for pid, x, y, rot in sh['placements']:
-            bx0, by0, bx1, by1 = preps[pid]['bbox']; w_, h_ = (by1 - by0, bx1 - bx0) if rot else (bx1 - bx0, by1 - by0)
-            rects.append((x, y, x + w_, y + h_))
+            rb = geom.rot_bbox(preps[pid]['bbox'], rot)
+            rects.append((x, y, x + rb[2] - rb[0], y + rb[3] - rb[1]))
         tr = None; tmode = (trim or {}).get('mode', 'none'); g = float((trim or {}).get('gap') or tool['dia'] / 2 + 0.5)
         if tmode == 'auto': tr = cam.trim_auto(rects, sheet['L'], sheet['W'], g)
         elif tmode == 'manual':
@@ -57,6 +61,8 @@ def run(parts, sheet, tool, mat, st, sets=1, trim=None):
         out['sheets'].append({'index': si + 1, 'nc': text, 'trim': tr, 'rects': [[round(v, 3) for v in r] for r in rects], 'stats': stt, 'parts': prev, 'count': len(sh['placements']),
                               'util': round(100 * area / (sheet['L'] * sheet['W']), 1),
                               'range': [round(min(xs), 3), round(min(ys), 3), round(max(xs), 3), round(max(ys), 3)] if xs else None})
+    paired = {pid for s in sheets for pid, x, y, rot in s['placements'] if geom.rot_deg(rot) in (180, 270)}
+    for pid in sorted(paired): out['warnings'].append(f'ℹ {preps[pid]["name"]}：兩個一組互扣（一顆轉 180°），一片放得比較多')
     out['total_time_s'] = sum(s['stats']['time_s'] for s in out['sheets'])
     out['suggest'] = cam.suggest_step(round(T + st['overcut'], 4), mat['step'], mat['feed'])
     return out

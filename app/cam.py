@@ -10,6 +10,7 @@
   - 輸出：沒有括號註解、沒有中文、沒有 G28、沒有 A 軸；行號 N100 起每行 +10，超過 9990 從 100 重來
 """
 import math
+import geom
 from geom import (dist, ang, sweep, seg_start, seg_end, seg_len, poly, area, inside, bbox, transform, normalize_circle,
                   classify, orient_material_right, offset_left, is_closed, rotate_start, _seg_x)
 
@@ -103,40 +104,77 @@ def _nn_order(items):
 
 
 # ------------------------------------------------------------------ 排版
+def _members(p, urot):
+    """一個排版單位裡的零件：單顆 → [(dx, dy, rot)]；互扣一對 → A＋B（B 轉 180°）."""
+    if not p.get('pair'): return [(0.0, 0.0, 90 if urot else 0)]
+    pr = p['pair']; w, h = p['w'], p['h']; ox, oy, dx, dy, ph = pr['ox'], pr['oy'], pr['dx'], pr['dy'], pr['h']
+    if not urot: return [(ox, oy, 0), (ox + dx, oy + dy, 180)]
+    return [(ph - (oy + h), ox, 90), (ph - (oy + dy + h), ox + dx, 270)]
+
+
+def _unit_wh(p, urot):
+    w, h = (p['pair']['w'], p['pair']['h']) if p.get('pair') else (p['w'], p['h'])
+    return (h, w) if urot else (w, h)
+
+
+def _grid(p, x0, y0, W, H, S, rot_ok):
+    """在 (x0, y0, W, H) 裡用格子排 p（單顆或一對），挑轉不轉放最多的 → [(x, y, rot)]."""
+    best = []
+    for urot in ((False, True) if rot_ok and p.get('rot', True) else (False,)):
+        w, h = _unit_wh(p, urot)
+        cols = int((W + 1e-6) // (w + S)); rows = int((H + 1e-6) // (h + S))
+        pos = [(x0 + i * (w + S) + mx, y0 + j * (h + S) + my, r) for j in range(rows) for i in range(cols) for mx, my, r in _members(p, urot)]
+        if len(pos) > len(best): best = pos; best_wh = (cols * (w + S), rows * (h + S))
+    return best, (best_wh if best else (0, 0))
+
+
 def nest(parts, sheet, st):
-    """parts: [{'id', 'w', 'h', 'qty'}]；sheet: {'L', 'W'}。回傳 [ {'placements': [(id, x, y, rot)], 'used': 面積} ] 和 沒排進去的數量."""
+    """parts: [{'id', 'w', 'h', 'qty', 'rot', 'pair'?}]；sheet: {'L', 'W'}。
+    回傳 [ {'placements': [(id, x, y, rot)]} ] 和 沒排進去的數量；rot＝0／90／180／270.
+    有 'pair'（兩個一組互扣）的零件：一對一對排比較多就用一對一對的。"""
     M, S = st['margin'], st['spacing']
     UW, UH = sheet['L'] - 2 * M + S, sheet['W'] - 2 * M + S
     rot_ok = st.get('allow_rotate', True)
     total = sum(p['qty'] for p in parts)
     if total == 0: return [], 0
     if len(parts) == 1:
-        p = parts[0]; best = None
-        for rot in ((False, True) if rot_ok and p.get('rot', True) else (False,)):
-            w, h = (p['h'], p['w']) if rot else (p['w'], p['h'])
-            cols = int((UW + 1e-6) // (w + S)); rows = int((UH + 1e-6) // (h + S))
-            if cols * rows > (best[0] if best else 0): best = (cols * rows, rot, cols, rows, w, h)
+        p = parts[0]
+        single, _ = _grid(dict(p, pair=None), 0, 0, UW, UH, S, rot_ok)
+        best = single
+        if p.get('pair'):
+            pos, (gw, gh) = _grid(p, 0, 0, UW, UH, S, rot_ok)
+            if pos:                                        # 一對一對排完，右邊、上面剩下的再塞單顆
+                pos += _grid(dict(p, pair=None), gw, 0, UW - gw, UH, S, rot_ok)[0]
+                pos += _grid(dict(p, pair=None), 0, gh, gw, UH - gh, S, rot_ok)[0]
+            if len(pos) > len(single): best = pos
         if not best: return [], total
-        n, rot, cols, rows, w, h = best
         sheets = []; left = p['qty']
         while left > 0:
-            pl = []
-            for j in range(rows):
-                for i in range(cols):
-                    if len(pl) >= left: break
-                    pl.append((p['id'], M + i * (w + S), M + j * (h + S), rot))
-            sheets.append({'placements': pl, 'grid': (cols, rows)}); left -= len(pl)
+            pl = [(p['id'], M + x, M + y, r) for x, y, r in best[:left]]
+            sheets.append({'placements': pl}); left -= len(pl)
         return sheets, 0
+    plain = _maxrects([dict(p, pair=None) for p in parts], UW, UH, M, S, rot_ok)
+    if not any(p.get('pair') for p in parts): return plain
+    units = []
+    for p in parts:
+        if p.get('pair') and p['qty'] >= 2: units += [dict(p, qty=p['qty'] // 2), dict(p, pair=None, qty=p['qty'] % 2)]
+        else: units.append(dict(p, pair=None))
+    paired = _maxrects([u for u in units if u['qty'] > 0], UW, UH, M, S, rot_ok)
+    key = lambda r: (len(r[0]) + (1000 if r[1] else 0), -len(r[0][0]['placements']) if r[0] else 0)
+    return paired if key(paired) < key(plain) else plain
+
+
+def _maxrects(parts, UW, UH, M, S, rot_ok):
     items = []
     for p in parts: items += [p] * p['qty']
-    items.sort(key=lambda p: -max(p['w'], p['h']) * 1000 - p['w'] * p['h'])
+    items.sort(key=lambda p: -max(*_unit_wh(p, False)) * 1000 - _unit_wh(p, False)[0] * _unit_wh(p, False)[1])
     sheets = []; left = items; unfit = 0
     while left:
         free = [(0.0, 0.0, UW, UH)]; pl = []; rest = []
         for p in left:
             best = None
             for rot in ((False, True) if rot_ok and p.get('rot', True) else (False,)):
-                w, h = (p['h'], p['w']) if rot else (p['w'], p['h'])
+                w, h = _unit_wh(p, rot)
                 w += S; h += S
                 for fx, fy, fw, fh in free:
                     if w <= fw + 1e-6 and h <= fh + 1e-6:
@@ -144,7 +182,7 @@ def nest(parts, sheet, st):
                         if best is None or sc < best[0]: best = (sc, fx, fy, w, h, rot)
             if best is None: rest.append(p); continue
             _, x, y, w, h, rot = best
-            pl.append((p['id'], M + x, M + y, rot))
+            for mx, my, r in _members(p, rot): pl.append((p['id'], M + x + mx, M + y + my, r))
             free = _split_free(free, (x, y, w, h))
         if not pl:
             unfit = len(rest); break
@@ -173,13 +211,9 @@ def _split_free(free, r):
 
 
 def place_loops(prep, x, y, rot):
-    """把零件的刀路搬到板子上（bbox 左下角對齊 (x, y)）."""
-    bx0, by0, bx1, by1 = prep['bbox']
-    def T(lp):
-        if rot:
-            # 逆時針轉 90°：(x, y) → (-y, x)；轉完的 bbox 左下＝(-by1, bx0)
-            return transform(lp, x - (-by1), y - bx0, True)
-        return transform(lp, x - bx0, y - by0, False)
+    """把零件的刀路搬到板子上（轉 rot 之後，bbox 左下角對齊 (x, y)）；rot＝True／False 或 0／90／180／270."""
+    rb = geom.rot_bbox(prep['bbox'], rot)
+    def T(lp): return transform(lp, x - rb[0], y - rb[1], rot)
     out = {'contour': [(T(lp), h) for lp, h in prep['contour']],
            'pockets': [{'depth': pk['depth'], 'loops': [(T(lp), i) for lp, i in pk['loops']]} for pk in prep['pockets']]}
     return out

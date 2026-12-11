@@ -2,7 +2,7 @@
 /* PlateCut 網頁版：檔案不離開這台裝置（全部在瀏覽器裡算）
    計算核心＝PlateCut 電腦版同一份 Python（Pyodide，worker.js）；共用視窗在 shared.js */
 const VER = window.PC_VERSION || 'dev';
-const PY_FILES = ['engine.py', 'core_api.py', 'cfg.py', 'step2d.py', 'dxf2d.py', 'geom.py', 'cam.py', 'job.py', 'sim.py'];
+const PY_FILES = ['engine.py', 'core_api.py', 'cfg.py', 'step2d.py', 'dxf2d.py', 'geom.py', 'cam.py', 'job.py', 'sim.py', 'nest2.py'];
 const S = { parts: [], files: [], res: null, draw: {}, cfg: null, form: null, seq: 0, busy: false };
 
 /* ------------------------------------------------------------ 計算核心 */
