@@ -467,6 +467,13 @@ def _box_file(h, d):
     return f
 
 
+def api_check(h):
+    """檢查資料夾裡的 NC（例如 Mastercam 出的）."""
+    f = _box_file(h, {'box': h.q.get('box', 'out'), 'name': h.q.get('name', '')})
+    text = f.read_bytes().decode('utf-8', 'replace'); s = sim.parse(text)
+    return h.j({'ok': True, 'problems': cam.check_nc(text), 'lines': text.count('\n'), 'time_s': round(s.get('time', 0)), 'zmin': s.get('zmin')})
+
+
 def api_save(h):
     """💾 存檔：NC 寫進 NC輸出（同名不覆蓋，加 -02…），旁邊放一張同檔名的 JPG（排版圖）."""
     d = h.jbody()
@@ -731,7 +738,7 @@ ROUTES = {('GET', '/api/state'): api_state, ('POST', '/api/step'): api_step, ('P
           ('GET', '/api/ts'): api_ts, ('POST', '/api/ts_login'): api_ts_login, ('POST', '/api/quit'): api_quit,
           ('POST', '/api/update'): api_update, ('GET', '/api/log'): api_log, ('POST', '/api/logout'): api_logout,
           ('GET', '/api/changelog'): api_changelog, ('GET', '/api/upd'): api_upd_status, ('POST', '/api/upd/check'): api_upd_check, ('POST', '/api/upd/install'): api_upd_install, ('POST', '/api/open'): api_open,
-          ('GET', '/api/dxf'): api_dxf_get, ('GET', '/api/lan'): api_lan, ('POST', '/api/save'): api_save, ('POST', '/api/dxf'): api_dxf_set}
+          ('GET', '/api/dxf'): api_dxf_get, ('GET', '/api/lan'): api_lan, ('GET', '/api/check'): api_check, ('POST', '/api/save'): api_save, ('POST', '/api/dxf'): api_dxf_set}
 
 
 def start(app, port):

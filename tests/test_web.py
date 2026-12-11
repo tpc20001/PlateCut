@@ -73,6 +73,13 @@ with sync_playwright() as p:
         pg.fill('#fS', '1')
         pg.wait_for_function("document.querySelector('#res').innerText.includes('⛔')", timeout=30000)
         check(f'[{tag}] 間距 < 刀徑 擋下', '⛔' in pg.inner_text('#res'))
+        good = (HERE / 'ref' / 'BM0101_x10_bakelite.NC').read_bytes().decode()
+        L_ = good.split('\r\n'); k = next(i for i, l in enumerate(L_) if ' G3 ' in l); e_ = next(i for i in range(k, len(L_)) if 'G0 Z8.' in L_[i])
+        bad = '\r\n'.join(L_[:k + (e_ - k) // 2] + L_[e_:])         # 第一圈只切一半就抬刀（像 Mastercam 陣列那個 bug）
+        td = pathlib.Path(tempfile.mkdtemp()); (td / 'GOOD.NC').write_bytes(good.encode()); (td / 'HALF.NC').write_bytes(bad.encode())
+        pg.set_input_files('#fi', [str(td / 'GOOD.NC'), str(td / 'HALF.NC')]); pg.wait_for_timeout(2500); pg.keyboard.press('Escape'); pg.wait_for_timeout(300)
+        ncb = pg.inner_text('#ncBox')
+        check(f'[{tag}] 丟 NC 進來檢查：好的通過、半圈的抓到', ncb.count('✅ 檢查過') == 1 and '沒有回到起點' in ncb, ncb[:200])
         pg.fill('#fS', '3'); pg.wait_for_timeout(700)
         pg.evaluate("sessSave('hide')"); pg.goto(url); pg.wait_for_function("document.querySelectorAll('.pcard').length === 3", timeout=60000); pg.wait_for_selector('.sheet', timeout=60000)
         check(f'[{tag}] 網頁被丟掉再開 → 接回', pg.eval_on_selector('[data-q="0"]', 'e => e.value') == '10' and '-0.8' in pg.inner_text('#parts') and pg.eval_on_selector('#fL', 'e => e.value') == '300')

@@ -1,7 +1,17 @@
 """把 NC 檔讀成「一段一段的移動＋時間」，給畫面上的模擬用（不用太精細：圓弧切成小段）."""
 import math, re
 
-RX = re.compile(r'([GXYZIJFMST])(-?[\d.]+)')
+RX = re.compile(r'([GXYZIJRFMST])(-?[\d.]+)')
+
+
+def r_center(x, y, nx, ny, R, cw):
+    """R 寫法的圓弧 → 圓心（R＞0：不超過半圈；R＜0：超過半圈）；弦比直徑長 → None."""
+    dx, dy = nx - x, ny - y; c = math.hypot(dx, dy); r = abs(R)
+    if c < 1e-9 or c > 2 * r + 1e-6: return None
+    h = math.sqrt(max(0.0, r * r - c * c / 4)); mx, my = (x + nx) / 2, (y + ny) / 2
+    ux, uy = -dy / c, dx / c                     # 弦的左手邊
+    s = 1 if (R > 0) != cw else -1               # 逆時針＋短弧 → 圓心在左邊
+    return (mx + s * h * ux, my + s * h * uy)
 
 
 def parse(text, rapid=5000.0, tool_dia=1.49):
@@ -23,6 +33,9 @@ def parse(text, rapid=5000.0, tool_dia=1.49):
         if not started:
             x, y = nx, ny; started = True
             moves.append([round(x, 3), round(y, 3), round(nz, 3), 0.0, 0]); z = nz; continue
+        if mode in (2, 3) and 'R' in w and not ('I' in w or 'J' in w):
+            c = r_center(x, y, nx, ny, w['R'], mode == 2)
+            if c: w['I'], w['J'] = c[0] - x, c[1] - y
         if mode in (2, 3) and ('I' in w or 'J' in w):
             cx, cy = x + w.get('I', 0), y + w.get('J', 0); r = math.hypot(x - cx, y - cy)
             a0 = math.atan2(y - cy, x - cx); a1 = math.atan2(ny - cy, nx - cx); d = a1 - a0

@@ -42,6 +42,9 @@ def call(cmd, arg='{}', raw=None):
         elif cmd == 'load':
             if raw is not None and hasattr(raw, 'to_bytes'): raw = raw.to_bytes()      # Pyodide：JS 的 Uint8Array
             r = S.load(d.get('name') or 'part.step', bytes(raw) if raw is not None else b'')
+        elif cmd == 'nc_add':
+            if raw is not None and hasattr(raw, 'to_bytes'): raw = raw.to_bytes()
+            r = S.add_nc(d.get('name') or 'x.NC', bytes(raw) if raw is not None else b'')
         elif cmd == 'orient': r = S.orient(d.get('id'), d.get('axis', 0), d.get('flip', False))
         elif cmd == 'remove': r = S.remove(d.get('ids'))
         elif cmd == 'dxf_view': r = S.dxf_view(d.get('fid'))

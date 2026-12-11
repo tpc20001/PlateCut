@@ -38,6 +38,7 @@ class Session:
         self.parts = {}      # pid → 零件資料
         self.dxf = {}        # fid → {'R', 'status', 'stem', 'name'}
         self.results = {}    # rid → {'r', 'nc', 't'}
+        self.ext = {}        # 使用者丟進來的 NC：id → (檔名, 文字)
 
     def _new_id(self): return os.urandom(6).hex()
 
@@ -147,8 +148,22 @@ class Session:
         self.log(f'算刀路：{len(r["sheets"])} 片板，{sum(s["count"] for s in r["sheets"])} 個零件，{round(r["total_time_s"] / 60, 1)} 分鐘（還沒存檔）')
         return {'ok': True, 'id': rid, 'result': r, 'tool': tool, 'mat': mat, 'sheet': sh}
 
+    def add_nc(self, name, raw):
+        """使用者丟進來的 NC（例如 Mastercam 出的）→ 檢查＋可以模擬."""
+        text = raw.decode('utf-8', 'replace') if isinstance(raw, bytes) else str(raw)
+        if not re.search(r'\b[GM]\d', text[:20000]): return {'ok': False, 'message': '這不像 NC 檔（找不到 G／M 碼）'}
+        import cam
+        probs = cam.check_nc(text)
+        eid = 'ext:' + self._new_id(); self.ext[eid] = (name, text)
+        if len(self.ext) > 20: self.ext.pop(next(iter(self.ext)))
+        s = sim.parse(text)
+        return {'ok': True, 'ref': eid, 'name': name, 'problems': probs, 'lines': text.count('\n'), 'time_s': round(s.get('time', 0)), 'bbox': s.get('bbox'), 'zmin': s.get('zmin')}
+
     def nc(self, ref):
-        """'rid/第幾片' → (檔名, NC 文字)."""
+        """'rid/第幾片' 或 'ext:…'（丟進來的）→ (檔名, NC 文字)."""
+        if str(ref or '').startswith('ext:'):
+            if ref not in self.ext: raise FileNotFoundError('這個 NC 過期了，請再丟一次')
+            return self.ext[ref]
         rid, _, i = str(ref or '').partition('/')
         R = self.results.get(rid)
         if not R: raise FileNotFoundError('這次的計算結果過期了，請再按一次「⚙ 算刀路」')

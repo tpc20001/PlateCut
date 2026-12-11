@@ -484,20 +484,31 @@ def check_nc(text, open_ok=0):
     """輸出後自己再讀一次：每段圓弧的起點、終點到圓心一樣遠；每一圈下刀後回到下刀點；結尾 Z25 M5 M30；沒有中文、括號、G28."""
     import re
     probs = []
-    x = y = None; mode = None; seg = None; bad_arc = 0; open_loops = 0
+    x = y = None; mode = None; seg = None; bad_arc = 0; open_loops = 0; mv = []
     for l in text.splitlines():
         if re.search(r'[^\x20-\x7e]', l): probs.append('有非英數字元'); break
         if '(' in l or 'G28' in l: probs.append('有括號註解或 G28'); break
-        wds = dict((k, float(v)) for k, v in re.findall(r'([XYZIJ])(-?[\d.]+)', l))
+        wds = dict((k, float(v)) for k, v in re.findall(r'([XYZIJR])(-?[\d.]+)', l))
         for g in re.findall(r'\bG(\d+)', l):
             if g in ('0', '1', '2', '3'): mode = g
         nx, ny = wds.get('X', x), wds.get('Y', y)
         if mode in ('2', '3') and ('I' in wds or 'J' in wds):
             cx, cy = x + wds.get('I', 0), y + wds.get('J', 0)
             if abs(math.hypot(x - cx, y - cy) - math.hypot(nx - cx, ny - cy)) > 0.005: bad_arc += 1
-        if 'Z' in wds and wds['Z'] < 0 and mode == '1' and 'X' not in wds and 'Y' not in wds and seg is None: seg = (nx, ny)
+        elif mode in ('2', '3') and 'R' in wds and x is not None:
+            if math.hypot(nx - x, ny - y) > 2 * abs(wds['R']) + 0.005: bad_arc += 1      # R 寫法：弦不能比直徑長
+        if 'Z' in wds and wds['Z'] < 0 and mode == '1' and 'X' not in wds and 'Y' not in wds and seg is None: seg = (nx, ny); mv = []
+        elif seg and ('X' in wds or 'Y' in wds) and x is not None: mv.append((mode, nx - x, ny - y))
         if seg and mode == '0' and 'Z' in wds:
-            if abs(x - seg[0]) > 0.002 or abs(y - seg[1]) > 0.002: open_loops += 1
+            if abs(x - seg[0]) > 0.002 or abs(y - seg[1]) > 0.002:
+                # 挖槽的來回掃（全部直線、來回折返 ≥ 2 次）不算
+                lines = [m for m in mv if m[0] == '1' and abs(m[1]) + abs(m[2]) > 1e-6]
+                ax = 1 if sum(abs(m[1]) for m in lines) >= sum(abs(m[2]) for m in lines) else 2
+                sg = [1 if m[ax] > 0 else -1 for m in lines if abs(m[ax]) > 0.05]
+                rev = sum(1 for i in range(1, len(sg)) if sg[i] != sg[i - 1])
+                raster = lines and len(lines) == len(mv) and rev >= 2
+                trim = lines and len(lines) == len(mv) <= 3 and all(abs(m[1]) < 1e-6 or abs(m[2]) < 1e-6 for m in lines) and sum(abs(m[1]) + abs(m[2]) for m in lines) >= 50   # 裁板線（L 形、直切、階梯）
+                if not (raster or trim): open_loops += 1
             seg = None
         x, y = nx, ny
     if bad_arc: probs.append(f'{bad_arc} 段圓弧算錯')

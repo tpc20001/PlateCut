@@ -209,13 +209,15 @@ async function saveRes(ref) {
 /* ------------------------------------------------------------ 檔案按鈕（模擬、下載、隨身碟、傳到…） */
 function fileBtns(box, name) {
   return `<div class="row" style="margin-top:8px" data-fb="${esc(box)}" data-fn="${esc(name)}">
-    ${box === 'mem' ? '<button class="b acc" data-a="save">💾 存檔</button>' : ''}<button class="b" data-a="sim">▶ 模擬</button><button class="b" data-a="dl">⬇ 下載</button>
+    ${box === 'mem' ? '<button class="b acc" data-a="save">💾 存檔</button>' : ''}<button class="b" data-a="sim">▶ 模擬</button>${box === 'mem' ? '' : '<button class="b" data-a="chk">🔎 檢查</button>'}<button class="b" data-a="dl">⬇ 下載</button>
     <button class="b" data-a="usb">💾 傳到隨身碟</button><button class="b" data-a="send">📤 傳到裝置…</button></div>`;
 }
 function bindFileBtns(root) {
   $$('[data-fb] button', root).forEach(b => b.onclick = async () => {
     const w = b.closest('[data-fb]'); let box = w.dataset.fb, name = w.dataset.fn; const a = b.dataset.a;
     if (a === 'sim') return simulate(box, name);
+    if (a === 'chk') { const j = await api(`/api/check?box=${box}&name=${encodeURIComponent(name)}`); if (!j.ok) return toast('❌ ' + j.message, 5000);
+      return modal(`<h2>🔎 ${esc(name)}</h2><p class="mut">${j.lines} 行　⏱ 約 ${fmtT(j.time_s)}　最深 Z${j.zmin}</p>` + (j.problems.length ? j.problems.map(p => `<div class="msg ${/沒有回到起點/.test(p) ? 'w' : 'e'}">${esc(p)}${/沒有回到起點/.test(p) ? '（挖槽的來回掃可以忽略；外框、孔一定要回到起點）' : ''}</div>`).join('') : '<div class="msg ok">✅ 圓弧都對、每一圈都有回到起點、結尾 M5／M30、沒有中文、括號和 G28</div>')) }
     if (box === 'mem' && a !== 'dl') {          // 存檔／隨身碟／傳到裝置：先存進 NC輸出（＋同名 JPG）
       const sv = await saveRes(name); if (!sv) return; if (a === 'save') return; box = 'out'; name = sv }
     if (a === 'dl') { const u = `/api/file?box=${box}&name=${encodeURIComponent(name)}`; const r = await fetch(u, { headers: { 'X-PC-Token': LS.get('tok', '') } }); const bl = await r.blob(); const l = document.createElement('a'); l.href = URL.createObjectURL(bl); l.download = name; l.click(); return }

@@ -7,7 +7,7 @@
   5. DXF 點區域：交叉線、重複線、斷開、相切、沒圍起來的線；開放式挖槽切出外框
   6. 開伺服器：/api/hello、上傳 STEP／DXF、選區域、算刀路
 """
-import math, sys, os, shutil, tempfile, json, py_compile, pathlib, traceback, urllib.request, time
+import math, sys, os, shutil, tempfile, json, py_compile, pathlib, traceback, urllib.request, urllib.parse, time
 
 SRC = pathlib.Path(sys.argv[1]).resolve(); TESTS = pathlib.Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else SRC.parent / 'tests'
 RES = []
@@ -152,6 +152,8 @@ try:
     j2 = call('/api/settings', json.dumps({'web': {'lan': False}}).encode(), {'Content-Type': 'application/json'})
     check('區網：要先設 PIN、能開能關', not j0.get('ok') and j1.get('ok') and lan.get('on') and j2.get('ok') and not call('/api/lan').get('on'), (j0.get('message'), j1.get('message')))
     check('上傳 DXF＋選區域', ok)
+    ck = call('/api/check?box=out&name=' + urllib.parse.quote(sv['saved'])) if sv.get('ok') else {}
+    check('🔎 檢查資料夾裡的 NC', ck.get('ok') and ck.get('problems') == [] and ck.get('lines', 0) > 100, ck)
     import upd
     check('線上更新：倉庫格式', upd.clean_repo('https://github.com/tpc20001/PlateCut.git') == 'tpc20001/PlateCut' and upd.clean_repo('x y') == '')
     try:

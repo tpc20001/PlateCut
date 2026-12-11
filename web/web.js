@@ -139,8 +139,10 @@ function addTool() {
 
 /* ------------------------------------------------------------ 匯入（左邊） */
 async function addFiles(list) {
+  const ncs = [...list].filter(f => /\.(nc|tap|cnc|ngc|txt)$/i.test(f.name));
+  for (const f of ncs) await addNc(f);
   const files = [...list].filter(f => /\.(step|stp|dxf)$/i.test(f.name));
-  if (!files.length) return toast('只收 .STEP／.STP／.DXF');
+  if (!files.length) { if (!ncs.length) toast('只收 .STEP／.STP／.DXF（NC 檔可以丟進來檢查）'); return }
   let firstDxf = null;
   for (const file of files) {
     if (file.size > 60e6) { toast(`❌ ${file.name} 太大（${(file.size / 1e6).toFixed(0)} MB）`, 5000); continue }
@@ -161,6 +163,23 @@ async function addFiles(list) {
   }
   if (firstDxf) setTimeout(() => dxfEdit(firstDxf), 250);
 }
+/* ------------------------------------------------------------ 丟 NC 進來：檢查＋模擬（例如 Mastercam 出的） */
+async function addNc(file) {
+  if (file.size > 30e6) return toast('❌ NC 太大');
+  const j = await ENG.call('nc_add', { name: file.name }, await file.arrayBuffer());
+  if (!j.ok) return toast('❌ ' + file.name + '：' + j.message, 5000);
+  S.ncChecks = (S.ncChecks || []).filter(x => x.name !== j.name).concat([j]); drawNcChecks();
+  simulate('mem', j.ref, j.name);
+}
+function drawNcChecks() {
+  let box = $('#ncBox'); if (!box) { box = document.createElement('div'); box.id = 'ncBox'; $('#res').before(box) }
+  box.innerHTML = (S.ncChecks || []).map((j, i) => `<div class="card" style="padding:12px 14px"><div class="row" style="justify-content:space-between"><b>🔎 ${esc(j.name)}</b><span class="mut">${j.lines} 行　⏱ ${fmtT(j.time_s)}${j.zmin != null ? `　最深 Z${j.zmin}` : ''}</span></div>
+    ${j.problems.length ? j.problems.map(p => `<div class="msg ${/沒有回到起點/.test(p) ? 'w' : 'e'}">${/沒有回到起點/.test(p) ? '⚠' : '❌'} ${esc(p)}${/沒有回到起點/.test(p) ? '（挖槽的來回掃可以忽略；外框、孔一定要回到起點）' : ''}</div>`).join('') : '<div class="msg ok">✅ 檢查過：圓弧都對、每一圈都有回到起點、結尾 M5／M30、沒有中文、括號和 G28</div>'}
+    <div class="dlrow"><button class="b" data-ncsim="${i}">▶ 模擬</button><button class="b sm" data-ncx="${i}">✕</button></div></div>`).join('');
+  $$('[data-ncsim]', box).forEach(b => b.onclick = () => { const j = S.ncChecks[+b.dataset.ncsim]; simulate('mem', j.ref, j.name) });
+  $$('[data-ncx]', box).forEach(b => b.onclick = () => { S.ncChecks.splice(+b.dataset.ncx, 1); drawNcChecks() });
+}
+
 function drawParts() {
   const box = $('#parts'), ok = S.parts.filter(p => !p.err && !p.busy);
   $('#drop').classList.toggle('small', S.parts.length > 0); $('#drop').hidden = S.parts.length > 0; $('#lhead').hidden = !S.parts.length;
