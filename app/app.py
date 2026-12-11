@@ -93,6 +93,9 @@ def main():
         def ts_on():
             rc, out = web.ts_serve(port, True); log(f'Tailscale serve：{rc} {out.strip()[:200]}')
         threading.Thread(target=ts_on, daemon=True).start()
+    if (cfg.get('web') or {}).get('lan'):
+        try: web.lan_set(A, True)
+        except OSError as ex: log(f'區網開不了：{ex}')
     A.upd.auto_check()
     if not tray_only and not headless: open_window(port)
     if headless:

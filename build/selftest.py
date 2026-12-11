@@ -144,6 +144,13 @@ try:
         v = call('/api/dxf?fid=' + j['dxf']); stv = [f['st'] for f in v['faces']]; stv[3] = 0.8
         j2 = call('/api/dxf', json.dumps({'fid': j['dxf'], 'status': stv}).encode(), {'Content-Type': 'application/json'})
         ok = j2.get('ok') and j2['parts'][0]['pockets'] == [0.8]
+    # 區網：沒 PIN 不能開；開了以後別台要 PIN
+    j0 = call('/api/settings', json.dumps({'web': {'lan': True}}).encode(), {'Content-Type': 'application/json'})
+    call('/api/settings', json.dumps({'web': {'pin': '1234'}}).encode(), {'Content-Type': 'application/json'})
+    j1 = call('/api/settings', json.dumps({'web': {'lan': True}}).encode(), {'Content-Type': 'application/json'})
+    lan = call('/api/lan')
+    j2 = call('/api/settings', json.dumps({'web': {'lan': False}}).encode(), {'Content-Type': 'application/json'})
+    check('區網：要先設 PIN、能開能關', not j0.get('ok') and j1.get('ok') and lan.get('on') and j2.get('ok') and not call('/api/lan').get('on'), (j0.get('message'), j1.get('message')))
     check('上傳 DXF＋選區域', ok)
     import upd
     check('線上更新：倉庫格式', upd.clean_repo('https://github.com/tpc20001/PlateCut.git') == 'tpc20001/PlateCut' and upd.clean_repo('x y') == '')

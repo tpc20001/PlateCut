@@ -268,6 +268,9 @@ async function pSet() {
     <button class="b ${w.on ? '' : 'acc'}" id="wOn">${w.on ? '⏹ 關掉遠端' : '▶ 打開遠端'}</button></div>
     <div class="row" style="margin-top:10px"><label class="f" style="flex:1">Tailscale 登入金鑰（可不填：不填就用瀏覽器登入）<input id="tsKey" type="password" placeholder="tskey-auth-…"></label><button class="b" id="tsLogin">🔑 登入 Tailscale</button></div>
     <p class="mut" style="font-size:12.5px">手機：裝 Tailscale App 登入同一個帳號 → Chrome 打開上面的網址 → 輸入 PIN → 右上 ⋮ →「安裝應用程式／加到主畫面」。<br>不會動到其他程式的 Tailscale 設定（TikLive 443、FusionStitch 9361、SortCut 9461）；PlateCut 用 ${w.port + 1000}。</p></div>
+  <div class="card"><h2>🏠 區網（沒有 Tailscale 時）</h2><div id="lanBox" class="mut">讀取中…</div>
+    <div class="row" style="margin-top:8px"><button class="b" id="lanOn">…</button></div>
+    <p class="mut" style="font-size:12.5px;margin:8px 0 0">同一個 Wi-Fi／網路的手機、電腦直接連（http，用 PIN 登入；電腦之間互傳用「裝置配對碼」）。只能在這台電腦上開關。第一次打開，Windows 會問要不要允許：選「私人網路」允許。</p></div>
   <div class="card"><h2>🖥 其他裝置</h2><div id="devBox" class="mut">按「找裝置」</div>
     <div class="row" style="margin-top:8px"><button class="b" id="devFind">🔄 找裝置</button><input id="peerUrl" placeholder="手動加：https://電腦名稱.xxx.ts.net:9481/" style="flex:1"><button class="b" id="peerAdd">＋ 加</button></div>
     ${(d.peers || []).length ? `<p class="mut" style="font-size:12.5px">手動加的：${d.peers.map(u => `<span class="pill">${esc(u)} <a href="#" data-rmpeer="${esc(u)}" style="color:var(--bad)">✕</a></span>`).join('')}</p>` : ''}</div>
@@ -311,7 +314,13 @@ async function pSet() {
   api('/api/changelog').then(r => { const e = $('#chg'); if (e && r.ok) e.innerHTML = r.log.slice(0, 5).map(v => `<div style="margin-bottom:8px"><b>V${esc(v.version)}</b> <span class="mut">${esc(v.date)}</span><ul style="margin:4px 0">${v.items.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`).join('') });
   $('#uSave').onclick = () => { const u = { repo: $('#uRepo').value.trim(), auto: $('#uAuto').checked }; if ($('#uTok').value.trim()) u.token = $('#uTok').value.trim(); save({ update: u }).then(r => { if (r.ok) { $('#uTok').value = ''; updLoad() } }) };
   $('#uChk').onclick = async () => { $('#uChk').disabled = true; $('#updBox').innerHTML = '<span class="mut">檢查中…</span>'; await api('/api/upd/check', { method: 'POST' }); $('#uChk').disabled = false; updLoad() };
-  tsLoad(); updLoad();
+  tsLoad(); updLoad(); lanLoad();
+}
+async function lanLoad() {
+  const e = $('#lanBox'); if (!e) return; const r = await api('/api/lan'); if (!r.ok) return;
+  e.innerHTML = r.on ? `<div class="msg ok">🏠 區網已打開：${r.urls.length ? r.urls.map(u => `<b style="user-select:all">${esc(u)}</b>`).join('、') : '（找不到區網 IP）'}</div>` : '<span class="mut">關著</span>';
+  const b = $('#lanOn'); b.textContent = r.on ? '⏹ 關掉區網' : '▶ 打開區網'; b.className = 'b' + (r.on ? '' : ' acc');
+  b.onclick = async () => { const x = await api('/api/settings', { json: { web: { lan: !r.on } } }); if (x.ok) { S.cfg = x.cfg; toast(r.on ? '區網關掉了' : '🏠 區網打開了') } else toast('❌ ' + x.message, 5000); lanLoad() };
 }
 async function updLoad() {
   const e = $('#updBox'); if (!e) return; const s = await api('/api/upd'); if (!s.ok) return;

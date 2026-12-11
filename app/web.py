@@ -1,6 +1,7 @@
 """PlateCut 的網頁伺服器：電腦上的畫面、手機（Tailscale + PIN）、裝置之間互傳 NC 都走這裡.
 
 埠：本機只聽 127.0.0.1:8481；要給手機／其他電腦用時，Tailscale 開「自己的」HTTPS 埠 9481：
+  （沒有 Tailscale 時：⚙「🏠 區網」打開 → 另外聽 0.0.0.0:8482（http），同一個區網用 PIN／配對碼；UDP 8489 廣播找彼此）
     tailscale serve --bg --https=9481 http://127.0.0.1:8481
   只設定／關掉自己這個埠：不碰 443（TikLive）、9361（FusionStitch）、9461（SortCut），也不跑 serve reset。
 誰可以做什麼：
@@ -390,6 +391,12 @@ def api_settings(h):
             pin = str(nw['pin'])
             if not re.fullmatch(r'[^\s]{4,20}', pin): return h.j({'ok': False, 'message': 'PIN 要 4～20 個字（不能有空白）'})
             w['pin_salt'] = os.urandom(8).hex(); w['pin_hash'] = pin_hash(pin, w['pin_salt']); w['tokens'] = []
+        if 'lan' in nw:
+            if not h.is_local(): return h.j({'ok': False, 'message': '區網只能在電腦本機開關'}, 403)
+            if nw['lan'] and not w.get('pin_hash'): return h.j({'ok': False, 'message': '先設一個 PIN 再開區網（手機要用 PIN 登入）'})
+            w['lan'] = bool(nw['lan'])
+            try: lan_set(A, w['lan'])
+            except OSError as ex: return h.j({'ok': False, 'message': f'區網開不了：{ex}'})
         if 'on' in nw:
             w['on'] = bool(nw['on'])
             if w['on'] and not w.get('pin_hash'): return h.j({'ok': False, 'message': '先設一個 PIN 再開'})
@@ -514,6 +521,88 @@ def api_usb(h):
     return h.j({'ok': True, 'saved': str(dst)})
 
 
+# ------------------------------------------------------------------ 區網模式（沒有 Tailscale）
+LAN_UDP = 8489
+
+
+def lan_port(port): return int(port) + 1
+
+
+def lan_ips():
+    """這台電腦在區網的 IP（192.168.x、10.x、172.16～31.x）."""
+    ips = []
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(('10.255.255.255', 1)); ips.append(s.getsockname()[0]); s.close()
+    except Exception: pass
+    try:
+        for ip in socket.gethostbyname_ex(socket.gethostname())[2]:
+            if ip not in ips: ips.append(ip)
+    except Exception: pass
+    def private(ip):
+        a = [int(x) for x in ip.split('.')] if re.fullmatch(r'\d+\.\d+\.\d+\.\d+', ip) else [0]
+        return a[0] == 10 or (a[0] == 192 and a[1] == 168) or (a[0] == 172 and 16 <= a[1] <= 31)
+    return [ip for ip in ips if private(ip)]
+
+
+def lan_set(A, on):
+    """打開／關掉區網：另外一個伺服器聽 0.0.0.0:埠+1，加上 UDP 廣播回應."""
+    port = int((A.cfg.get('web') or {}).get('port', 8481)); lp = lan_port(port)
+    if on and not getattr(A, 'lan_srv', None):
+        H = type('PlateCutLanHandler', (Handler,), {'A': A})
+        srv = ThreadingHTTPServer(('0.0.0.0', lp), H); srv.daemon_threads = True
+        threading.Thread(target=srv.serve_forever, name='PlateCutLan', daemon=True).start()
+        A.lan_srv = srv
+        try:
+            u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); u.bind(('', LAN_UDP)); u.settimeout(1.0)
+            A.lan_udp = u
+            def answer():
+                while getattr(A, 'lan_udp', None) is u:
+                    try: data, addr = u.recvfrom(256)
+                    except socket.timeout: continue
+                    except OSError: break
+                    if data != b'PLATECUT?': continue
+                    try:
+                        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect((addr[0], addr[1])); me = s.getsockname()[0]; s.close()
+                        msg = json.dumps({'app': 'PlateCut', 'name': A.device_name(), 'url': f'http://{me}:{lp}/'}).encode()
+                        u.sendto(msg, addr)
+                    except Exception: pass
+            threading.Thread(target=answer, name='PlateCutLanUdp', daemon=True).start()
+        except OSError as ex: A.log(f'區網廣播開不了（{ex}），找裝置要手動加網址')
+        A.log(f'區網打開：0.0.0.0:{lp}（{", ".join(lan_ips()) or "找不到區網 IP"}）')
+    elif not on and getattr(A, 'lan_srv', None):
+        srv, A.lan_srv = A.lan_srv, None
+        threading.Thread(target=srv.shutdown, daemon=True).start()
+        u, A.lan_udp = getattr(A, 'lan_udp', None), None
+        if u:
+            try: u.close()
+            except Exception: pass
+        A.log('區網關掉')
+    return {'on': bool(getattr(A, 'lan_srv', None)), 'port': lp, 'urls': [f'http://{ip}:{lp}/' for ip in lan_ips()]}
+
+
+def lan_find(timeout=0.8):
+    """區網廣播找其他開著區網的 PlateCut."""
+    out = []
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1); s.settimeout(0.2)
+        s.sendto(b'PLATECUT?', ('255.255.255.255', LAN_UDP))
+        end = time.time() + timeout
+        while time.time() < end:
+            try: data, addr = s.recvfrom(1024)
+            except socket.timeout: continue
+            try:
+                j = json.loads(data.decode('utf-8'))
+                if j.get('app') == 'PlateCut' and j.get('url') and not any(o['url'] == j['url'] for o in out): out.append(j)
+            except Exception: pass
+        s.close()
+    except Exception: pass
+    return out
+
+
+def api_lan(h):
+    return h.j(dict(lan_set(h.A, bool(getattr(h.A, 'lan_srv', None))), ok=True))
+
+
 def discover(A, refresh=False):
     t, L = A.peers_cache
     if not refresh and time.time() - t < 45: return L
@@ -525,6 +614,9 @@ def discover(A, refresh=False):
         dns = str(pv.get('DNSName') or '').rstrip('.')
         if dns and pv.get('Online') and dns != myself:
             cands.append({'url': f'https://{dns}:{hp}/', 'host': pv.get('HostName') or dns.split('.')[0], 'os': pv.get('OS', '')})
+    mine = {f'http://{ip}:{lan_port(port)}/' for ip in lan_ips()}
+    for x in lan_find():                                   # 區網廣播找到的
+        if x['url'] not in mine and not any(c['url'] == x['url'] for c in cands): cands.append({'url': x['url'], 'host': x.get('name') or x['url'], 'os': '', 'lan': True})
     for u in (A.cfg.get('device') or {}).get('peers') or []:
         u = str(u).strip()
         if u and not any(c['url'] == u for c in cands): cands.append({'url': u if u.endswith('/') else u + '/', 'host': u, 'os': '', 'manual': True})
@@ -639,7 +731,7 @@ ROUTES = {('GET', '/api/state'): api_state, ('POST', '/api/step'): api_step, ('P
           ('GET', '/api/ts'): api_ts, ('POST', '/api/ts_login'): api_ts_login, ('POST', '/api/quit'): api_quit,
           ('POST', '/api/update'): api_update, ('GET', '/api/log'): api_log, ('POST', '/api/logout'): api_logout,
           ('GET', '/api/changelog'): api_changelog, ('GET', '/api/upd'): api_upd_status, ('POST', '/api/upd/check'): api_upd_check, ('POST', '/api/upd/install'): api_upd_install, ('POST', '/api/open'): api_open,
-          ('GET', '/api/dxf'): api_dxf_get, ('POST', '/api/save'): api_save, ('POST', '/api/dxf'): api_dxf_set}
+          ('GET', '/api/dxf'): api_dxf_get, ('GET', '/api/lan'): api_lan, ('POST', '/api/save'): api_save, ('POST', '/api/dxf'): api_dxf_set}
 
 
 def start(app, port):
