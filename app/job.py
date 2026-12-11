@@ -30,11 +30,11 @@ def run(parts, sheet, tool, mat, st, sets=1, trim=None):
             out['warnings'].append(f'{p["name"]} 板厚 {p["thickness"]:g}，跟板材 {T:g} 不一樣 → 這片不排它')
             continue
         bx0, by0, bx1, by1 = preps[i]['bbox']
-        pair = None
-        if st.get('interlock', True):          # 兩個一組互扣（C 形、L 形、梯形…）
-            try: pair = nest2.best_pair(nest2.outline(p), bx1 - bx0, by1 - by0, st['spacing'])
+        pair = pts = None
+        if st.get('interlock', True):          # 兩個一組互扣（C 形、L 形、梯形…）、錯位排列
+            try: pts = nest2.outline(p); pair = nest2.best_pair(pts, bx1 - bx0, by1 - by0, st['spacing'])
             except Exception: pair = None
-        use.append({'id': i, 'w': bx1 - bx0, 'h': by1 - by0, 'qty': q, 'rot': bool(p.get('rot90', True)), 'pair': pair})
+        use.append({'id': i, 'w': bx1 - bx0, 'h': by1 - by0, 'qty': q, 'rot': bool(p.get('rot90', True)), 'pair': pair, 'pts': pts})
     sheets, unfit = cam.nest(use, sheet, st)
     out['unfit'] = unfit
     if unfit: out['warnings'].append(f'有 {unfit} 個零件比板材還大，排不進去')

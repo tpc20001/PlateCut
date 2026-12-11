@@ -150,6 +150,17 @@ def nest(parts, sheet, st):
         if p.get('pair'):
             pos = fill(p)
             if len(pos) > len(best): best = pos
+        if p.get('pts') and st.get('interlock', True):     # 錯位排列：同一排用真外形靠近、下一排錯開
+            import nest2
+            for unit in ([one, p] if p.get('pair') else [one]):
+                for urot in ((False, True) if rot_ok and p.get('rot', True) else (False,)):
+                    uw, uh = _unit_wh(unit, urot); mem = _members(unit, urot)
+                    polys = [nest2.place_poly(p['pts'], r, mx, my) for mx, my, r in mem]
+                    try: L = nest2.lattice(polys, uw, uh, S)
+                    except Exception: L = None
+                    if not L: continue
+                    pos = [(ux + mx, uy + my, r) for ux, uy in nest2.lat_positions(L, uw, uh, UW - S, UH - S) for mx, my, r in mem]
+                    if len(pos) > len(best): best = pos
         if not best: return [], total
         sheets = []; left = p['qty']
         while left > 0:

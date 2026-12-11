@@ -97,6 +97,14 @@ try:
     check('互扣：L 形一片 54 → 84', rb['sheets'][0]['count'] == 54 and ri['sheets'][0]['count'] == 84 and not ri['sheets'][0]['stats']['problems'], (rb['sheets'][0]['count'], ri['sheets'][0]['count']))
     A = nest2.outline(pL); pr = nest2.best_pair(A, 60, 60, 3)
     check('互扣：兩顆最短距離 ≥ 間距', pr and nest2.min_dist(A, [(60 - x + pr['dx'], 60 - y + pr['dy']) for x, y in A], 99) >= 3 - 1e-6, pr)
+    for nm_, ent, want in (('平行四邊形', mklw([(0, 0, 0), (60, 0, 0), (80, 30, 0), (20, 30, 0)]), 96), ('三角形', mklw([(0, 0, 0), (60, 0, 0), (0, 40, 0)]), 144)):
+        Rq = dxf2d.load(mkdxf([ent]).encode()); pq = dxf2d.build(Rq, dxf2d.default_status(Rq), 'Q')[0].to_json(); pq['qty'] = 999
+        rq = job.run([pq], {'L': 600, 'W': 400, 'T': 2}, tool, mat, {'spacing': 3, 'margin': 3})['sheets'][0]
+        base = nest2.outline(pq); polys = [nest2.place_poly(base, x['rot'] or 0, x['x'], x['y']) for x in rq['parts']]
+        bbq = [(min(x for x, _ in A), min(y for _, y in A), max(x for x, _ in A), max(y for _, y in A)) for A in polys]
+        near = [(i, k) for i in range(len(polys)) for k in range(i + 1, len(polys)) if bbq[i][0] < bbq[k][2] + 5 and bbq[k][0] < bbq[i][2] + 5 and bbq[i][1] < bbq[k][3] + 5 and bbq[k][1] < bbq[i][3] + 5]
+        worst = min(nest2.min_dist(polys[i], polys[k], 0) for i, k in near)
+        check(f'錯位排列：{nm_} 一片 {want} 個、真正距離 ≥ 間距', rq['count'] == want and worst >= 3 - 1e-6 and not rq['stats']['problems'], (rq['count'], round(worst, 3)))
     check('互扣：長方形不扣', nest2.best_pair([(0, 0), (47.3, 0), (47.3, 31.5), (0, 31.5)], 47.3, 31.5, 3) is None)
     import dxf_entities
     for nm, raw, want in dxf_entities.cases():

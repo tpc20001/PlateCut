@@ -71,7 +71,7 @@ async function dxfEdit(fid) {
   const order = j.faces.map((f, i) => i).sort((a, b) => j.faces[b].area - j.faces[a].area);
   const sw = Math.max(W, H) / 500, fs = Math.max(W, H) / 40;
   modal(`<h2>🎯 選區域：${esc(j.name)}</h2>
-    <p class="mut" style="margin:0 0 8px">點圖上的區域（可以點很多塊），再按下面的按鈕。滾輪／兩指縮放，點兩下還原。灰＝保留（材料），虛線空白＝挖穿，藍＝挖槽（數字是深度）。挖槽碰到外框的邊會切出去。</p>
+    <p class="mut" style="margin:0 0 8px">點圖上的區域（可以點很多塊），再按下面的按鈕。滾輪／兩指縮放，點兩下還原。灰＝保留（材料），虛線空白＝挖穿，藍＝挖槽（數字是深度）。挖槽碰到外框的邊會切出去。不要的圖形（側視圖、文字）按「挖穿」就會拿掉。</p>
     <div style="background:var(--bg2,#0b0e13);border-radius:10px;overflow:hidden;touch-action:manipulation"><svg id="dxsvg" viewBox="0 0 ${W.toFixed(3)} ${H.toFixed(3)}" style="width:100%;max-height:62vh;display:block"></svg></div>
     <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px"><span id="dxSel" class="mut">還沒選</span>
       <button class="b" id="dxKeep">▢ 保留</button><button class="b" id="dxHole">◌ 挖穿</button>
