@@ -463,10 +463,100 @@ class Regions:
         for o in self.outers:
             host = self.locate(o['poly'][0], exclude=set(self.he_face.get(h, -1) for h in []), skip_cycle=o)
             for h in o['he']: self.he_face[h] = host
-        # 預設：被「幾群線的外圈」包住奇數次＝材料
+        # 一群一群相連的線（component）
+        par = {}
+        def fd(x):
+            while par.get(x, x) != x: par[x] = par.get(par[x], par[x]); x = par[x]
+            return x
+        for u, v, _ in self.edges: par[fd(u)] = fd(v)
+        comp = lambda cyc: fd(self.edges[cyc['he'][0][0]][0])
+        for c in self.cycles: c['comp'] = comp(c)
+        # 圖框、標題欄 → 不算材料
+        self.frames = self._find_frames()
+        self.frame_note = ''
+        if self.frames:
+            fr_out = [o for o in self.outers if o['comp'] in self.frames]
+            inner = min(fr_out, key=lambda o: abs(o['area']))          # 最裡面那一圈框
+            self.ignored = set(self.frames)
+            tiny = 0.005 * abs(inner['area']); self.small = 0
+            for o in self.outers:                                     # 框外面（標題欄、框邊的東西）也不要
+                if o['comp'] in self.frames: continue
+                if not point_in_poly(o['poly'][0], inner['poly']): self.ignored.add(o['comp'])
+                elif abs(o['area']) < tiny and not any(point_in_poly(o['poly'][0], x['poly']) for x in self.outers if x is not o and x['comp'] not in self.frames and abs(x['area']) >= tiny):
+                    self.ignored.add(o['comp']); self.small += 1       # 有圖框時，很小的圖形（文字、Logo）預設不要（在零件裡面的孔不算）
+            self.frame_note = f'ℹ 圖框、標題欄已經忽略（{len(self.frames)} 層框）' + (f'，{self.small} 個很小的圖形（文字、Logo）也先不要，可以在「🎯 選區域」改' if self.small else '')
+        else: self.ignored = set()
+        # 預設：被「幾群線的外圈」包住奇數次＝材料（圖框不算）
+        outs = [o for o in self.outers if o['comp'] not in self.ignored]
         for f in self.faces:
-            cnt = sum(1 for o in self.outers if point_in_poly(f['pt'], o['poly']))
+            if f['comp'] in self.ignored: f['material'] = False; continue
+            cnt = sum(1 for o in outs if point_in_poly(f['pt'], o['poly']))
             f['material'] = cnt % 2 == 1
+        # 孔裡面的同心圖形（沉頭孔、螺牙符號畫兩圈）→ 也是孔，不是掉在孔裡的小零件
+        def bbc(poly): xs = [p[0] for p in poly]; ys = [p[1] for p in poly]; return ((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, max(max(xs) - min(xs), max(ys) - min(ys)))
+        self.concentric = 0
+        for o in outs:
+            host = self.he_face.get(o['he'][0], -1)
+            if host < 0 or self.faces[host]['material']: continue
+            hc, oc = bbc(self.faces[host]['poly']), bbc(o['poly'])
+            if math.hypot(hc[0] - oc[0], hc[1] - oc[1]) <= 0.05 * hc[2] and oc[2] < hc[2]:
+                for f in self.faces:
+                    if f['comp'] == o['comp'] and f['material']: f['material'] = False
+                self.concentric += 1
+        # 工程圖（有圖框）：等角視圖、細長沒孔的側視圖 → 預設不要（主視圖留著）
+        self.views = 0
+        if self.frames:
+            roots = [o for o in outs if not any(x is not o and abs(x['area']) > abs(o['area']) and point_in_poly(o['poly'][0], x['poly']) for x in outs)]
+            def kind(o):
+                L = tot = 0.0
+                for h in o['he']:
+                    s = self.seg2d(h); a, b = s[1], s[2]; ln = math.hypot(b[0] - a[0], b[1] - a[1]); tot += ln
+                    if s[0] == 'L' and ln > 0:
+                        ang = math.degrees(math.atan2(b[1] - a[1], b[0] - a[0])) % 180
+                        if min(abs(ang - 30), abs(ang - 150)) < 3: L += ln
+                if tot and L / tot > 0.35: return 'iso'
+                xs = [q[0] for q in o['poly']]; ys = [q[1] for q in o['poly']]; w, hh = max(xs) - min(xs), max(ys) - min(ys)
+                holes = any(x is not o and point_in_poly(x['poly'][0], o['poly']) for x in outs)
+                if min(w, hh) / max(w, hh, 1e-9) < 0.12 and not holes: return 'side'
+                return 'main'
+            K = {id(o): kind(o) for o in roots}
+            if len(roots) > 1 and any(k == 'main' for k in K.values()):
+                for o in roots:
+                    if K[id(o)] == 'main': continue
+                    for f in self.faces:
+                        if f['comp'] == o['comp']: f['material'] = False
+                    self.views += 1
+
+    def _find_frames(self):
+        """圖框：包住全部圖形的外框，而且（紙張大小／連著標題欄的格子／外框裡面的內框）。最多 4 層."""
+        def bb(poly): xs = [p[0] for p in poly]; ys = [p[1] for p in poly]; return (min(xs), min(ys), max(xs), max(ys))
+        nfaces = {}
+        for f in self.faces: nfaces[f['comp']] = nfaces.get(f['comp'], 0) + 1
+        frames = []; prev = None
+        rest = list(self.outers)
+        for _ in range(4):
+            if len(rest) < 2: break
+            B = [bb(o['poly']) for o in rest]
+            ov = (min(b[0] for b in B), min(b[1] for b in B), max(b[2] for b in B), max(b[3] for b in B))
+            sz = max(ov[2] - ov[0], ov[3] - ov[1]); tol = 0.03 * sz
+            hit = None
+            for o, b in sorted(zip(rest, B), key=lambda x: x[0]['area']):      # 大的先
+                inside = [x for x in rest if x is not o and point_in_poly(x['poly'][0], o['poly'])]
+                if not inside: continue
+                full = all(abs(b[k] - ov[k]) <= tol for k in range(4))
+                if not full and len(inside) < 0.8 * (len(rest) - 1): continue      # 包住全部，或至少 80% 的圖形
+                w, h = b[2] - b[0], b[3] - b[1]
+                paper = _paper(w, h)
+                cells = nfaces.get(o['comp'], 0) >= 4                            # 連著標題欄的格子
+                inner = prev is not None and w >= 0.8 * (prev[2] - prev[0]) and h >= 0.8 * (prev[3] - prev[1])
+                big = [x for x in inside if abs(x['area']) >= 0.03 * abs(o['area'])]
+                nested = any(point_in_poly(y['poly'][0], x['poly']) for x in big for y in inside if y is not x)   # 裡面有「自己也帶孔」的大圖形＝零件
+                if paper or cells or inner or nested: hit = (o, b); break
+                break
+            if not hit: break
+            o, b = hit; frames.append(o['comp']); prev = b
+            rest = [x for x in rest if x['comp'] != o['comp'] and point_in_poly(x['poly'][0], o['poly'])]
+        return set(frames)
 
     def locate(self, p, exclude=(), skip_cycle=None):
         """點 p 落在哪個區域（最小的那個；外圈自己那群不算）."""
@@ -498,6 +588,18 @@ class Regions:
         a, b = (self.P[u], self.P[v]) if d == 0 else (self.P[v], self.P[u])
         if s.k == 'L': return ('L', a, b)
         return ('A', a, b, s.c, d == 0)
+
+
+PAPERS = [(1189, 841), (841, 594), (594, 420), (420, 297), (297, 210), (210, 148), (279.4, 215.9), (431.8, 279.4), (355.6, 215.9)]
+
+
+def _paper(w, h):
+    """紙張大小（A0～A5、Letter、Tabloid、Legal；比例 1:1、1:2、1:5、1:10、2:1），±4%."""
+    w, h = max(w, h), min(w, h)
+    for s in (1, 2, 5, 10, 0.5):
+        for W, H in PAPERS:
+            if abs(w - W * s) <= 0.04 * W * s and abs(h - H * s) <= 0.04 * H * s: return True
+    return False
 
 
 def _sub(a, b): return (a[0] - b[0], a[1] - b[1])
@@ -584,6 +686,9 @@ def build(R, status, stem):
     if parts:
         if R.open_lines: parts[0].warnings.append(f'ℹ 有 {R.open_lines} 段沒圍起來的線（中心線、標註…），已經忽略')
         if getattr(R, 'conv', False): parts[0].warnings.append('ℹ DXF 單位不是 mm，已經換算成 mm')
+        if getattr(R, 'frame_note', ''): parts[0].warnings.append(R.frame_note)
+        if getattr(R, 'views', 0): parts[0].warnings.append(f'ℹ {R.views} 個其他視圖（側視圖、等角視圖）先不要，可以在「🎯 選區域」按「保留」加回來')
+        if getattr(R, 'concentric', 0): parts[0].warnings.append(f'ℹ {R.concentric} 個孔裡面有同心圓（沉頭孔、螺牙符號），當成孔')
     return parts
 
 

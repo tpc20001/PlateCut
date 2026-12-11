@@ -74,6 +74,13 @@ try:
     r2 = job.run(dd, {'L': 200, 'W': 100, 'T': 2}, tool, mat, {'spacing': 1.0})
     check('DXF：NC 自我檢查', r2['sheets'] and not r2['sheets'][0]['stats']['problems'] and r2['sheets'][0]['count'] == 4, r2['sheets'][0]['stats']['problems'] if r2['sheets'] else '')
     check('間距 < 刀徑：自動改', any('⛔' in w for w in r2['warnings']))
+    # DXF 工程圖（PlateNest 的範例＋客戶檔）：圖框、標題欄、文字、其他視圖、孔裡的同心圓 → 只剩主零件
+    exp = {'A4_notched_frame.dxf': (100, 60, 4), 'A4_three_views.dxf': (100, 60, 4), 'L_bracket.dxf': (60, 60, 1), 'ProE_A3_h_bar.dxf': (109, 67, 9),
+           'odd_frame.dxf': (120, 60, 3), 'sample_drawing.dxf': (80, 50, 8)}
+    for fn, (ew, eh, eholes) in exp.items():
+        R = dxf2d.load((TESTS / 'dxf' / fn).read_bytes()); ps = dxf2d.build(R, dxf2d.default_status(R), 'X')
+        got = [(round(q.bbox[2] - q.bbox[0]), round(q.bbox[3] - q.bbox[1]), len(q.through) - 1) for q in ps]
+        check(f'DXF 工程圖 {fn}', got == [(ew, eh, eholes)], got)
     # 伺服器
     import cfg as cfgmod, web
     root = tmp / 'root'; (root / 'Data').mkdir(parents=True)
