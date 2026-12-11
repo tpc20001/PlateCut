@@ -364,7 +364,7 @@ def api_run(h):
     sets = max(1, int(d.get('sets', 1)))
     cfg.upd('last', tool=tool['id'], mat=mat_name, spacing=st['spacing'], margin=st['margin'], allow_rotate=st['allow_rotate'], sets=sets)
     trim = d.get('trim') or {'mode': 'none'}
-    return h.j(dict(A.core.run(d.get('parts'), d.get('sheet') or {}, tool, mat, st, sets=sets, trim=trim), mat_name=mat_name))
+    return h.j(dict(A.core.run(d.get('parts'), d.get('sheet') or {}, tool, mat, st, sets=sets, trim=trim, tsize=d.get('tsize')), mat_name=mat_name))
 
 
 def api_settings(h):

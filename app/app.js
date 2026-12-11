@@ -31,7 +31,7 @@ async function boot() {
   S.cfg = j.cfg; S.local = j.local; S.boxes = j.boxes; S.ver = j.version; S.dev = j.device;
   $('#who').innerHTML = `💻 ${esc(j.device)}<br>${esc(S.cfg.device.role || '')}`;
   const L = S.cfg.last || {}; S.trim = LS.get('trim', 'auto');
-  S.form = S.form || { tool: L.tool, mat: L.mat, spacing: L.spacing, margin: L.margin, rot: L.allow_rotate !== false, sets: L.sets || 1, L: 400, W: 300, T: '' };
+  S.form = S.form || { tool: L.tool, mat: L.mat, spacing: L.spacing, margin: L.margin, rot: L.allow_rotate !== false, sets: L.sets || 1, L: 380, W: 300, T: '' };
   nav(S.page);
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
   if (!boot.upd) { boot.upd = 1; setTimeout(async () => { const s = await api('/api/upd'); if (s.ok && s.state === 'new') toast(`🆕 有新版 V${s.latest}：⚙ 設定 → 版本與更新`, 8000) }, 25000) }
@@ -158,7 +158,7 @@ async function runJob(extra) {
   if (!(sheet.L > 0 && sheet.W > 0)) { needMark(); return toast('板材的長、寬要填') }
   const trim = { mode: S.trim };
   if (S.trim === 'manual') trim.paths = S.draw;
-  const body = { parts: S.parts.map(p => ({ id: p.id, qty: p.qty, rot90: true })), sets: f.sets, free_rot: f.free !== false, sheet, tool: f.tool, mat: f.mat, mat_override: readMatSafe(),
+  const body = { parts: S.parts.map(p => ({ id: p.id, qty: p.qty, rot90: true })), sets: f.sets, free_rot: f.free !== false, tsize: f.tsize || {}, sheet, tool: f.tool, mat: f.mat, mat_override: readMatSafe(),
     spacing: num(f.spacing), margin: num(f.margin), allow_rotate: f.rot, trim };
   Object.assign(body, extra || {});
   const m = $('#runMsg'); if (m) m.textContent = '計算中…';
@@ -183,7 +183,7 @@ function drawRes() {
     ${!probs.length && r.sheets.length ? '<div class="msg ok">✅ 檢查過：每一圈都有回到起點、圓弧都對、結尾 Z25／M5／M30、沒有中文和 G28</div>' : ''}</div>`;
   h += r.sheets.length ? viewBar() + '<div class="sheets">' : '';
   for (const s of r.sheets) {
-    h += `<div class="card sheet"><div class="row" style="justify-content:space-between"><h2 style="margin:0">第 ${s.index} 片${s.tlabel ? `　<span class="tg">${s.tlabel}</span>` : ''}　<span class="mut" style="font-size:13px">${s.count} 個，利用率 ${s.util}%${s.trim ? `，✂ ${esc(s.trim.kind)}${s.trim.left ? `，剩下 ${s.trim.left[0]} × ${s.trim.left[1]} 的方料` : ''}` : ''}</span></h2>
+    h += `<div class="card sheet"><div class="row" style="justify-content:space-between"><h2 style="margin:0">第 ${s.index} 片${s.tlabel ? `　<span class="tg">${s.tlabel}</span>` : ''}${s.L ? `　<span class="mut" style="font-size:13px" title="拖排版圖右上角的紅點可以改">板 ${+s.L.toFixed(1)}×${+s.W.toFixed(1)}</span>` : ''}　<span class="mut" style="font-size:13px">${s.count} 個，利用率 ${s.util}%${s.trim ? `，✂ ${esc(s.trim.kind)}${s.trim.left ? `，剩下 ${s.trim.left[0]} × ${s.trim.left[1]} 的方料` : ''}` : ''}</span></h2>
       <span class="mut">⏱ ${fmtT(s.stats.time_s)}</span></div>
       <div style="margin:8px 0">${sheetSvg(s, j.sheet)}</div>
       ${S.trim === 'manual' ? `<div class="row" style="margin-bottom:8px"><button class="b sm" data-draw="${s.index}">✏ 畫裁切線</button><button class="b sm" data-undo="${s.index}">↶ 退一點</button><button class="b sm acc" data-apply="${s.index}">✔ 套用（自動貼近拉直）</button><span class="mut" style="font-size:12.5px">從板邊外面開始點，只能水平／垂直，最後點到板邊外面</span></div>` : ''}
@@ -202,6 +202,9 @@ function drawRes() {
   $$('[data-undo]').forEach(b => b.onclick = () => { const k = b.dataset.undo; (S.draw[k] || []).pop(); drawRes() });
   $$('[data-apply]').forEach(b => b.onclick = () => { S.drawing = null; runJob() });
   bindViewBar(drawRes); $$('svg[data-sheet]').forEach(svgNav);
+  $$('svg[data-sheet]').forEach(sv => sheetResize(sv, (T, L, W, el) => { const f = S.form; f.tsize = Object.assign({}, f.tsize); if (L) f.tsize[T] = [L, W]; else delete f.tsize[T]; countdown(el.closest('.sheet'), runJob) }));
+  const setSize = (T, L, W) => { const f = S.form; f.tsize = Object.assign({}, f.tsize); if (L) f.tsize[T] = [L, W]; else delete f.tsize[T] };
+  $$('[data-er]', box || document).forEach(b => b.onclick = () => { const k = +b.dataset.er, s = r.sheets[k]; editRange(s, j.sheet, (T, L, W) => { setSize(T, L, W); const c = $$('.sheet')[k]; c.scrollIntoView({ block: 'center' }); countdown(c, runJob) }) });
   $$('svg[data-sheet]').forEach(svg => svg.onpointerdown = e => {
     const k = svg.dataset.sheet; if (S.drawing !== k) return;
     const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; const q = pt.matrixTransform(svg.getScreenCTM().inverse());

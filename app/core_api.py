@@ -125,7 +125,7 @@ class Session:
         return {'ok': True, 'parts': [self.part_view(p, fid, D['name']) for p in parts]}
 
     # ---------------------------------------------------------------- 算刀路（結果先放記憶體）
-    def run(self, items, sheet, tool, mat, st, sets=1, trim=None):
+    def run(self, items, sheet, tool, mat, st, sets=1, trim=None, tsize=None):
         """items: [{'id', 'qty'}]；sheet: {'L','W','T'}；tool、mat、st（cam 設定＋spacing／margin／allow_rotate）."""
         parts = []
         for it in items or []:
@@ -146,9 +146,17 @@ class Session:
             t = p['thickness'] if p['thickness'] and p['qty'] > 0 else sh['T']
             k = next((g for g in groups if abs(g - t) <= 0.05), None)
             groups.setdefault(t if k is None else k, []).append(p)
+        self._tsize = {}                                  # 每種板厚自己的板材大小（排版圖上拖右上角改的）
+        for k, v in (tsize or {}).items():
+            try: self._tsize[float(k)] = (float(v[0]), float(v[1]))
+            except Exception: pass
         if len(groups) <= 1 and all(abs(g - sh['T']) <= 0.05 for g in groups):
-            r = job.run(parts, sh, tool, mat, st, sets=sets, trim=trim)
-            for s in r['sheets']: s['file'] = nc_name(parts, r, s)
+            sh1 = self._size_for(sh, sh['T'])
+            r = job.run(parts, sh1, tool, mat, st, sets=sets, trim=trim)
+            if r['unfit'] and (sh1['L'], sh1['W']) != (sh['L'], sh['W']):
+                msg = f"⛔ 板材 {sh1['L']:g}×{sh1['W']:g} 放不下 {r['unfit']} 個零件 → 先用原本的 {sh['L']:g}×{sh['W']:g} 排，請再拉一次紅點"
+                sh1 = dict(sh); r = job.run(parts, sh1, tool, mat, st, sets=sets, trim=trim); r['warnings'].insert(0, msg); r['size_err'] = [sh['T']]
+            for s in r['sheets']: s['file'] = nc_name(parts, r, s); s['L'], s['W'] = sh1['L'], sh1['W']; s['T'] = sh1['T']
         else:
             r = self._run_groups(groups, sh, tool, mat, st, sets, trim)
         ncs = []
@@ -160,6 +168,10 @@ class Session:
         for k in sorted(self.results, key=lambda k: self.results[k].get('t', 0))[:-self.keep]: self.results.pop(k, None)
         self.log(f'算刀路：{len(r["sheets"])} 片板，{sum(s["count"] for s in r["sheets"])} 個零件，{round(r["total_time_s"] / 60, 1)} 分鐘（還沒存檔）')
         return {'ok': True, 'id': rid, 'result': r, 'tool': tool, 'mat': mat, 'sheet': sh}
+
+    def _size_for(self, sh, T):
+        v = next((v for k, v in (getattr(self, '_tsize', None) or {}).items() if abs(k - T) <= 0.05), None)
+        return dict(sh, L=v[0], W=v[1]) if v and v[0] > 0 and v[1] > 0 else dict(sh)
 
     def _free_rot(self, pid, p):
         """自由旋轉：轉到外框面積最小的角度（斜的零件轉正，比較好塞），再讓排版轉 90°."""
@@ -185,13 +197,18 @@ class Session:
         for T in sorted(groups):
             gp = [p for p in groups[T]]
             if not any(p['qty'] > 0 for p in gp): continue
-            r = job.run(gp, dict(sh, T=T), tool, mat, st, sets=sets, trim=trim)
+            shg = self._size_for(dict(sh, T=T), T)
+            r = job.run(gp, shg, tool, mat, st, sets=sets, trim=trim)
+            if r['unfit'] and (shg['L'], shg['W']) != (sh['L'], sh['W']):      # 拉的範圍太小 → 用原本的大小排，請使用者再拉一次
+                out['warnings'].append(f"⛔ {T:g} mm：板材 {shg['L']:g}×{shg['W']:g} 放不下 {r['unfit']} 個零件 → 先用原本的 {sh['L']:g}×{sh['W']:g} 排，請再拉一次紅點")
+                out.setdefault('size_err', []).append(T)
+                shg = dict(sh, T=T); r = job.run(gp, shg, tool, mat, st, sets=sets, trim=trim)
             lab = f'{T:g} mm'
             for w in r['warnings']:
                 if w not in out['warnings'] and not w.startswith('ℹ 排法'): out['warnings'].append(w if '間距' in w else (w[:2] + f'【{lab}】' + w[2:] if w[:1] in '⛔ℹ⚠' else f'【{lab}】{w}'))
             for s in r['sheets']:
                 s['file'] = nc_name(gp, r, s, f'_T{T:g}'.replace('.', 'p'))
-                s['T'] = T; s['tlabel'] = lab; s['index'] = len(out['sheets']) + 1
+                s['T'] = T; s['tlabel'] = lab; s['index'] = len(out['sheets']) + 1; s['L'], s['W'] = shg['L'], shg['W']
                 out['sheets'].append(s)
             out['unfit'] += r['unfit']; out['total_time_s'] += r['total_time_s']; out['spacing'] = r.get('spacing')
             out['groups'].append({'T': T, 'sheets': len(r['sheets']), 'count': sum(s['count'] for s in r['sheets']), 'time_s': r['total_time_s'],

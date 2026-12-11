@@ -27,7 +27,7 @@ function bindViewBar(redraw) {
 /* 槽：同深度合在一起 → 「-1 ×6、-2 ×3」 */
 function pkSum(ds) { const m = new Map(); for (const d of ds || []) m.set(d, (m.get(d) || 0) + 1); return [...m].sort((a, b) => a[0] - b[0]).map(([d, n]) => `-${d}${n > 1 ? ' ×' + n : ''}`).join('、') }
 function sheetSvg(s, sh, mode) {
-  const pad = 6, L = sh.L, W = sh.W; mode = mode || sheetView();
+  const pad = 6, L = s.L || sh.L, W = s.W || sh.W; mode = mode || sheetView();
   let g = '';
   const [mx, my] = machine();
   if (mode === 'frame') g += `<rect x="0" y="${-my}" width="${mx}" height="${my}" fill="none" stroke="#43d9ff55" stroke-width=".8" stroke-dasharray="4 3"/>`;
@@ -38,6 +38,7 @@ function sheetSvg(s, sh, mode) {
   const D = S.draw[String(s.index)];
   if (D && D.length) g += `<polyline points="${D.map(([x, y]) => `${x},${-y}`).join(' ')}" fill="none" stroke="#f0ad4e" stroke-width="1" opacity="${S.drawing === String(s.index) ? 1 : .45}"/>` + D.map(([x, y]) => `<circle cx="${x}" cy="${-y}" r="1.8" fill="#f0ad4e"/>`).join('');
   g += `<circle cx="0" cy="0" r="2" fill="#45d483"/><text x="3" y="-3" font-size="5" fill="#45d483">0,0</text>`;
+  if (mode !== 'sheet') { const hr = Math.max(L, W) * 0.022; g += `<g class="rsz"><rect class="rbox" x="0" y="${-W}" width="${L}" height="${W}" fill="none" stroke="#e51e63" stroke-width="1" stroke-dasharray="5 3" opacity=".0"/><text class="rlab" x="${L}" y="${-W - hr * 1.6}" font-size="${hr * 1.5}" fill="#ff8fb3" text-anchor="end"></text><circle class="rh" data-t="${s.T || sh.T}" cx="${L}" cy="${-W}" r="${hr}" fill="#e51e63" stroke="#fff" stroke-width="${hr * 0.2}" style="cursor:nwse-resize"><title>拖曳改這種板厚的板材大小（點兩下回預設）</title></circle></g>` }
   let vb = [-pad, -W - pad, L + 2 * pad, W + 2 * pad];
   if (mode === 'frame') { const X = Math.max(L, mx), Y = Math.max(W, my); vb = [-pad, -Y - pad, X + 2 * pad, Y + 2 * pad] }
   else if (mode === 'range') { const rs = s.rects || []; if (rs.length) { const x0 = Math.min(...rs.map(r => r[0])), y0 = Math.min(...rs.map(r => r[1])), x1 = Math.max(...rs.map(r => r[2]), ...(s.trim && s.trim.path ? s.trim.path.map(p => Math.min(p[0], L)) : [])), y1 = Math.max(...rs.map(r => r[3]), ...(s.trim && s.trim.path ? s.trim.path.map(p => Math.min(p[1], W)) : [])), q = Math.max(4, (x1 - x0) * 0.03); vb = [Math.min(x0, 0) - q, -y1 - q, x1 - Math.min(x0, 0) + 2 * q, y1 - Math.min(y0, 0) + 2 * q] } }
@@ -48,7 +49,7 @@ function sheetSvg(s, sh, mode) {
 async function sheetJpg(idx) {
   const s = S.res && S.res.result.sheets[idx]; if (!s) return ''; const svg = new DOMParser().parseFromString(sheetSvg(s, S.res.sheet, 'sheet').replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"'), 'image/svg+xml').documentElement;
   try {
-    const r = S.res, m = r.mat || {}, sh = s.T ? Object.assign({}, r.sheet, { T: s.T }) : r.sheet;
+    const r = S.res, m = r.mat || {}, sh = Object.assign({}, r.sheet, s.T ? { T: s.T } : {}, s.L ? { L: s.L, W: s.W } : {});
     // 範圍：L 形（或直切）裁板線切下來的那塊 X × Y；沒有裁板就用刀路範圍；Z＝板厚
     let X = s.range ? s.range[2] : sh.L, Y = s.range ? s.range[3] : sh.W;
     if (s.trim && s.trim.path) { const px = s.trim.path.map(p => p[0]).filter(v => v > 0 && v < sh.L), py = s.trim.path.map(p => p[1]).filter(v => v > 0 && v < sh.W); X = px.length ? Math.max(...px) : sh.L; Y = py.length ? Math.max(...py) : sh.W }
@@ -400,6 +401,34 @@ function asmView(A, onOK) {
 }
 
 /* 排版圖：滾輪縮放（以游標為中心）、拖曳平移、兩指縮放、點兩下回原狀；有拖動就不算點擊 */
+/* 拖排版圖右上角的紅點：改這種板厚的板材大小，拖的時候顯示 X／Y（mm），放開後 onDone(T, L, W)；點兩下 onDone(T, null) */
+function sheetResize(svg, onDone) {
+  const h = svg.querySelector('.rh'); if (!h) return;
+  const box = svg.querySelector('.rbox'), lab = svg.querySelector('.rlab'), T = +h.dataset.t; let L = 0, W = 0, on = false;
+  const at = e => { const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; const q = pt.matrixTransform(svg.getScreenCTM().inverse()); return [Math.max(20, Math.round(q.x)), Math.max(20, Math.round(-q.y))] };
+  h.addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); on = true; h.setPointerCapture(e.pointerId); box.setAttribute('opacity', '1') });
+  h.addEventListener('pointermove', e => { if (!on) return; e.stopPropagation(); [L, W] = at(e);
+    box.setAttribute('y', -W); box.setAttribute('width', L); box.setAttribute('height', W); h.setAttribute('cx', L); h.setAttribute('cy', -W);
+    lab.setAttribute('x', L); lab.setAttribute('y', -W - h.r.baseVal.value * 1.6); lab.textContent = `X ${L} × Y ${W} mm` });
+  h.addEventListener('pointerup', e => { if (!on) return; on = false; e.stopPropagation(); if (L && W) onDone(T, L, W, svg) });
+  h.addEventListener('click', e => e.stopPropagation());
+  h.addEventListener('dblclick', e => { e.stopPropagation(); e.preventDefault(); onDone(T, null, null, svg) });
+}
+/* 手機：✏ 編輯範圍 → 固定不動的大圖，直接拉紅點 */
+function editRange(s, sh, onDone) {
+  modal(`<h2>✏ 編輯範圍${s.tlabel ? '　' + s.tlabel : ''}</h2><div class="mut" style="font-size:13px;margin-bottom:8px">拉右上角的紅點，放開就照這個大小排（2 秒後開始）。</div><div class="sheet edit">${sheetSvg(s, sh, 'frame')}</div>`, true);
+  const sv = $('#mbox svg'); sv.style.touchAction = 'none';
+  const h = sv.querySelector('.rh'); h.setAttribute('r', h.r.baseVal.value * 1.8);
+  sheetResize(sv, (T, L, W) => { closeModal(); onDone(T, L, W) });
+}
+/* 放開後倒數 2 秒再排（中間又拖就重新倒數） */
+let cdT = 0;
+function countdown(card, go) {
+  clearInterval(cdT); $$('.cdov').forEach(x => x.remove());
+  const ov = document.createElement('div'); ov.className = 'cdov'; card.appendChild(ov); let n = 2;
+  const tick = () => { if (n > 0) { ov.innerHTML = `<b>${n}</b><span>秒後開始排列</span>`; n-- } else { clearInterval(cdT); ov.innerHTML = '<b>⏳</b><span>開始排列…</span>'; go() } };
+  tick(); cdT = setInterval(tick, 1000);
+}
 function svgNav(svg) {
   const vb0 = svg.getAttribute('viewBox'); let v = vb0.split(/[ ,]+/).map(Number);
   const set = () => svg.setAttribute('viewBox', v.map(x => x.toFixed(3)).join(' '));

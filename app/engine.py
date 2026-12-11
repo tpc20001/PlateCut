@@ -31,7 +31,7 @@ def _run(d):
     st['spacing'] = float(d.get('spacing', 3)); st['margin'] = float(d.get('margin', 3)); st['allow_rotate'] = bool(d.get('allow_rotate', True))
     st['interlock'] = bool(d.get('interlock', (d.get('cam') or {}).get('interlock', True)))
     st['free_rot'] = bool(d.get('free_rot', False))           # 自由旋轉：每個零件先轉到外框最小的角度
-    r = S.run(d.get('parts'), d.get('sheet') or {}, tool, mat, st, sets=d.get('sets', 1), trim=d.get('trim') or {'mode': 'auto'})
+    r = S.run(d.get('parts'), d.get('sheet') or {}, tool, mat, st, sets=d.get('sets', 1), trim=d.get('trim') or {'mode': 'auto'}, tsize=d.get('tsize'))
     if r.get('ok'): r['mat_name'] = d.get('mat_name', '')
     return r
 

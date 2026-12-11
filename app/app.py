@@ -7,7 +7,7 @@
 import os, sys, json, time, threading, subprocess, shutil, traceback, socket, urllib.request
 from pathlib import Path
 
-APP_VERSION = '0.0.14'
+APP_VERSION = '0.0.15'
 APP_TITLE = 'PlateCut 板材加工'
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))

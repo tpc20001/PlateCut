@@ -77,7 +77,7 @@ async function sessRestore() {
 /* ------------------------------------------------------------ 設定（這台瀏覽器只記：板材、刀具、材料參數、間距） */
 function loadForm(d) {
   const f = Object.assign({ L: 400, W: 300, T: '', margin: 3, spacing: 3, tool: d.last.tool, mat: d.last.mat, sets: 1, trim: 'auto' }, LS.get('form', {}));
-  f.T = ''; f.sets = 1;
+  f.T = ''; f.sets = 1; f.L = 380; f.W = 300; f.tsize = {};      // 每次打開：板材＝機台 380 × 300
   S.cfg = { tools: LS.get('tools', d.tools), materials: d.materials, presets: Object.assign({}, d.presets, LS.get('presets', {})), cam: d.cam };
   return f;
 }
@@ -233,7 +233,7 @@ async function run() {
   const tl = curTool(); let sp = num(f.spacing);
   const my = ++runN, t0 = Date.now(); status('⏳ 排版、算刀路中…');
   const j = await ENG.call('run', { parts: ok.map(p => ({ id: p.id, qty: p.qty, rot90: true })), sheet: { L, W, T }, tool: tl.id, tools: S.cfg.tools, mat: curMat(), mat_name: f.mat,
-    cam: S.cfg.cam, spacing: isFinite(sp) ? sp : 3, margin: num(f.margin) || 0, sets: f.sets, free_rot: f.rot !== '90', trim: { mode: f.trim === 'none' ? 'none' : 'auto' } });
+    cam: S.cfg.cam, spacing: isFinite(sp) ? sp : 3, margin: num(f.margin) || 0, sets: f.sets, free_rot: f.rot !== '90', tsize: f.tsize || {}, trim: { mode: f.trim === 'none' ? 'none' : 'auto' } });
   if (my !== runN) return;
   if (!j.ok) { status(''); $('#res').innerHTML = `<div class="msg e">❌ ${esc(j.message)}</div>`; return }
   const first = !S.res; S.res = j; S.dirty = false; $('#res').classList.remove('stale'); const gb = $('#goNC'); if (gb) gb.classList.remove('go'); drawRes(); status(`✅ ${((Date.now() - t0) / 1000).toFixed(1)} 秒算好`);
@@ -256,16 +256,19 @@ function drawRes() {
     <div class="tips">上機：校平台面後，零點往上扣「板厚＋布膠 0.3」（2 mm 板扣 2.3）。空跑：刀夾著，零點再多扣 20。</div></div>`;
   h += r.sheets.length ? viewBar() + '<div class="sheets">' : '';
   for (const s of r.sheets) {
-    h += `<div class="card sheet"><div class="row" style="justify-content:space-between"><h2 style="margin:0">第 ${s.index} 片${s.tlabel ? `　<span class="tg">${s.tlabel}</span>` : ''}　<span class="mut" style="font-size:13px">${s.count} 個${s.trim ? `，✂ ${esc(s.trim.kind)}${s.trim.left ? `，剩 ${s.trim.left[0]} × ${s.trim.left[1]}` : ''}` : ''}</span></h2><span class="mut">⏱ ${fmtT(s.stats.time_s)}</span></div>
+    h += `<div class="card sheet"><div class="row" style="justify-content:space-between"><h2 style="margin:0">第 ${s.index} 片${s.tlabel ? `　<span class="tg">${s.tlabel}</span>` : ''}${s.L ? `　<span class="mut" style="font-size:13px" title="拖排版圖右上角的紅點可以改">板 ${+s.L.toFixed(1)}×${+s.W.toFixed(1)}</span>` : ''}　<span class="mut" style="font-size:13px">${s.count} 個${s.trim ? `，✂ ${esc(s.trim.kind)}${s.trim.left ? `，剩 ${s.trim.left[0]} × ${s.trim.left[1]}` : ''}` : ''}</span></h2><span class="mut">⏱ ${fmtT(s.stats.time_s)}</span></div>
       <div style="margin:8px 0">${sheetSvg(s, j.sheet)}</div>
       <div class="mut" style="font-size:12.5px">📄 ${esc(s.file)}　刀路範圍 X ${s.range[0]}～${s.range[2]}、Y ${s.range[1]}～${s.range[3]}</div>
       <details class="steps"><summary>步驟（${s.stats.steps.length}）</summary><table class="t"><tr><th>#</th><th>類型</th><th class="r">深度</th><th class="r">每次</th><th class="r">次數</th><th class="r">時間</th></tr>
       ${s.stats.steps.map((t, i) => `<tr><td>${i + 1}</td><td>${{ pocket: '挖槽', contour: '外形', trim: '✂ 裁板' }[t.kind]}${t.count > 1 ? ` ×${t.count}` : ''}</td><td class="n">-${t.depth}</td><td class="n">${t.each}</td><td class="n">${t.layers}</td><td class="n">${fmtT(t.time)}</td></tr>`).join('')}</table></details>
-      <div class="dlrow"><button class="b" data-sim="${s.index - 1}">▶ 模擬</button><button class="b acc" data-dl="${s.index - 1}">⬇ NC＋JPG</button><button class="b sm" data-nc="${s.index - 1}">只要 NC</button></div></div>`;
+      <div class="dlrow"><button class="b" data-sim="${s.index - 1}">▶ 模擬</button><button class="b" data-er="${s.index - 1}">✏ 編輯範圍</button><button class="b acc" data-dl="${s.index - 1}">⬇ NC＋JPG</button><button class="b sm" data-nc="${s.index - 1}">只要 NC</button></div></div>`;
   }
   if (r.sheets.length) h += '</div>';
   box.innerHTML = h;
   bindViewBar(drawRes); $$('.sheet svg', box).forEach(svgNav);
+  $$('.sheet svg', box).forEach(sv => sheetResize(sv, (T, L, W, el) => { const f = S.form; f.tsize = Object.assign({}, f.tsize); if (L) f.tsize[T] = [L, W]; else delete f.tsize[T]; countdown(el.closest('.sheet'), run) }));
+  const setSize = (T, L, W) => { const f = S.form; f.tsize = Object.assign({}, f.tsize); if (L) f.tsize[T] = [L, W]; else delete f.tsize[T] };
+  $$('[data-er]', box || document).forEach(b => b.onclick = () => { const k = +b.dataset.er, s = r.sheets[k]; editRange(s, j.sheet, (T, L, W) => { setSize(T, L, W); const c = $$('.sheet')[k]; c.scrollIntoView({ block: 'center' }); countdown(c, run) }) });
   $$('.sheet svg', box).forEach(sv => { sv.style.cursor = 'grab'; sv.onclick = () => { if (sv._moved > 4 || sv.dataset.zoomed) return; modal(`<h2>第 ${sv.dataset.sheet} 片${(r.sheets[sv.dataset.sheet - 1] || {}).tlabel ? '　' + r.sheets[sv.dataset.sheet - 1].tlabel : ''}</h2><div class="sheet">${sv.outerHTML}</div>`, true); const big = $('#mbox svg'); big.style.cursor = ''; big.onclick = null } });
   $$('[data-sim]', box).forEach(b => b.onclick = () => simulate('mem', `${j.id}/${b.dataset.sim}`, r.sheets[+b.dataset.sim].file));
   $$('[data-dl]', box).forEach(b => b.onclick = () => download(+b.dataset.dl, true));
