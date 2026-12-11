@@ -125,7 +125,7 @@ function drawParts() {
     ${(p.ask || []).map(w => `<span class="pill w">❓ ${esc(w)}</span>`).join('')}${(p.warnings || []).map(w => `<span class="pill ${w.startsWith('ℹ') ? '' : 'w'}">${esc(w)}</span>`).join('')}</div>
     ${p.dxf ? `<button class="b sm" data-dx="${i}" title="點區域：保留／挖穿／挖槽">🎯 選區域</button>` : `<button class="b sm" data-v3="${i}" title="3D 看方向、選底面">🧊 方向</button>`}
     <label class="f" style="align-items:center">每套<input class="q" data-q="${i}" inputmode="numeric" value="${p.qty}"></label>
-    <label class="ck" title="排版時這個零件可以轉 90°"><input type="checkbox" data-rot="${i}" ${p.rot90 !== false ? 'checked' : ''}>轉 90°</label>
+    <label class="ck" title="排版時這個零件可以轉 90°（轉 180° 不影響紋路方向，一律可以）"><input type="checkbox" data-rot="${i}" ${p.rot90 !== false ? 'checked' : ''}>轉 90°</label>
     <button class="b sm" data-rm="${i}" title="拿掉">✕</button></div>` }).join('') || '<p class="mut" style="margin:6px 2px 0">還沒有零件</p>';
   $$('[data-q]', box).forEach(e => e.oninput = () => { S.parts[+e.dataset.q].qty = Math.max(0, parseInt(e.value) || 0); setsRow() });
   $$('[data-rm]', box).forEach(e => e.onclick = () => { S.parts.splice(+e.dataset.rm, 1); drawParts() });
@@ -354,6 +354,9 @@ function pHelp() {
   <h3>基本流程</h3><ol><li>把 SolidWorks 轉出的 STEP 或 DXF 拖進「🛠 加工」（可以一次很多個，一個檔裡多個實體會自動拆開）。DXF 會跳出「🎯 選區域」：直接點圖上的一塊一塊區域，選 保留／挖穿／挖槽＋深度，不用選線段；挖槽碰到外框的那一邊會切出去。DXF 沒有板厚，板厚＝板材填的厚度</li>
   <li>每個零件填「每套幾個」、填套數</li><li>填板材長 × 寬（每次都要填），厚度會自動帶</li>
   <li>選刀具、材料（參數可以改，按「💾 存成預設」記住）</li><li>按「⚙ 算刀路、出 NC」→ 看排版、步驟表、時間 → ▶ 模擬 → 💾 隨身碟或 📤 傳到 NC 機</li></ol>
+  <h3>排版</h3><ul><li>一種零件：比較「格子＋邊條換方向補空」「兩個一組互扣（一顆轉 180°）」「錯位排列」，取一片放最多的；結果會寫用了哪一種、一片最多幾個</li>
+  <li>多種零件：試好幾種排法，取用板最少的</li><li>「轉 90°」沒勾＝不轉 90°；轉 180° 不影響紋路方向，一律可以</li><li>零件之間一定 ≥ 間距（用真外形驗算）；有挖槽碰到外框時，間距會自動加大</li></ul>
+  <h3>DXF 工程圖</h3><p>圖框、標題欄、文字、側視圖、等角視圖、孔裡的同心圓（沉頭、螺牙）會自動拿掉，只留主零件。不對的話在「🎯 選區域」改：要的按「保留」、不要的按「挖穿」；「選同樣大小」可以一次選一樣的槽。</p>
   <h3>固定的規矩</h3><ul><li>零點：XY 在板材左下角，Z0＝零件頂面；上機校平台後往上扣「板厚＋布膠 0.3」（2 mm 板扣 2.3）</li>
   <li>外形切到「板厚＋0.1」；分層平均分；先挖槽（淺到深）、再外形；每層先切孔、最後才切外框</li>
   <li>加工中提刀 8；最後一刀結束抬到 25 才停主軸</li><li>空中往下用 F1200，碰到料才換下刀速率</li>
@@ -361,7 +364,8 @@ function pHelp() {
   <li>NC 沒有中文、括號註解、G28；同名不覆蓋（自動 -02、-03…）；輸出前自己檢查每一圈都有回到起點</li></ul>
   <h3>NC 機收檔案</h3><ol><li>NC 機也裝 PlateCut，⚙ 設定 → 角色選「NC 機」、收件資料夾設成機台讀檔的資料夾、打開「開機自動啟動」</li>
   <li>每台都設一樣的「裝置配對碼」、打開「遠端」</li><li>出檔電腦算好後按「📤 傳到裝置…」選 NC 機 → 檔案直接出現在那個資料夾</li></ol>
-  <h3>手機／平板</h3><p>功能跟電腦一樣（隨身碟＝插在電腦上的那支）。設定 → 手機／平板 → 設 PIN、打開遠端，手機用 Chrome 開網址、輸入 PIN、加到主畫面。</p></div>`;
+  <h3>手機／平板</h3><p>功能跟電腦一樣（隨身碟＝插在電腦上的那支）。設定 → 手機／平板 → 設 PIN、打開遠端，手機用 Chrome 開網址、輸入 PIN、加到主畫面。</p>
+  <h3>沒有 Tailscale（同一個區網）</h3><p>設定 → 🏠 區網 → 打開，手機、其他電腦用上面顯示的網址連（手機輸入 PIN；電腦之間互傳用「裝置配對碼」）。找裝置會自動找到同一個區網裡開著區網的 PlateCut。</p></div>`;
 }
 
 boot();

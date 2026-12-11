@@ -175,7 +175,7 @@ function drawParts() {
       <small>${(x1 - x0).toFixed(2)} × ${(y1 - y0).toFixed(2)}　厚 ${p.thickness > 0 ? p.thickness : '＝板材'}　孔 ${p.holes}${p.pockets.length ? '　槽 ' + p.pockets.map(d => '-' + d).join('、') : ''}</small>
       ${(p.ask || []).map(w => `<span class="pill w">❓ ${esc(w)}</span>`).join('')}${(p.warnings || []).filter(w => !w.startsWith('ℹ')).map(w => `<span class="pill w">${esc(w)}</span>`).join('')}
       <div class="ctl"><span class="qty"><button data-dq="${i}" data-d="-1">−</button><input data-q="${i}" inputmode="numeric" value="${p.qty}"><button data-dq="${i}" data-d="1">＋</button></span><span class="mut" style="font-size:12px">每套</span>
-      <label class="ck"><input type="checkbox" data-rot="${i}" ${p.rot90 !== false ? 'checked' : ''}>可轉 90°</label></div></div></div>` }).join('');
+      <label class="ck" title="轉 180° 不影響紋路方向，一律可以"><input type="checkbox" data-rot="${i}" ${p.rot90 !== false ? 'checked' : ''}>可轉 90°</label></div></div></div>` }).join('');
   $$('[data-q]', box).forEach(e => e.oninput = () => { S.parts[+e.dataset.q].qty = Math.max(0, parseInt(e.value) || 0); drawCount(); schedule() });
   $$('[data-q]', box).forEach(e => e.onwheel = ev => { ev.preventDefault(); const p = S.parts[+e.dataset.q]; p.qty = Math.max(0, p.qty + (ev.deltaY < 0 ? 1 : -1)); e.value = p.qty; drawCount(); schedule() });
   $$('[data-dq]', box).forEach(e => e.onclick = () => { const p = S.parts[+e.dataset.dq]; p.qty = Math.max(0, p.qty + +e.dataset.d); $(`[data-q="${e.dataset.dq}"]`).value = p.qty; drawCount(); schedule() });
