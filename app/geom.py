@@ -145,6 +145,57 @@ def rot_bbox(bb, rot):
     return (x0, y0, x1, y1)
 
 
+def _circ3(a, b, c):
+    """三點定圓 → (圓心, 半徑) 或 None."""
+    d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]))
+    if abs(d) < 1e-12: return None
+    ux = ((a[0] ** 2 + a[1] ** 2) * (b[1] - c[1]) + (b[0] ** 2 + b[1] ** 2) * (c[1] - a[1]) + (c[0] ** 2 + c[1] ** 2) * (a[1] - b[1])) / d
+    uy = ((a[0] ** 2 + a[1] ** 2) * (c[0] - b[0]) + (b[0] ** 2 + b[1] ** 2) * (a[0] - c[0]) + (c[0] ** 2 + c[1] ** 2) * (b[0] - a[0])) / d
+    return (ux, uy), math.hypot(a[0] - ux, a[1] - uy)
+
+
+def fit_arcs(loop, tol=0.005, nmin=4):
+    """連續的小段直線剛好在同一個圓上（誤差 ≤ tol）→ 合成圓弧（B-spline、橢圓、雲形線切成的小段 → G2／G3，NC 比較短、機台走得順）."""
+    # 先把共線的小段直線合成一條
+    m = []
+    for s in loop:
+        if s[0] == 'L' and m and m[-1][0] == 'L':
+            a0, a1, b1 = m[-1][1], m[-1][2], s[2]
+            L = math.hypot(b1[0] - a0[0], b1[1] - a0[1])
+            if L > 1e-9 and abs((a1[0] - a0[0]) * (b1[1] - a0[1]) - (a1[1] - a0[1]) * (b1[0] - a0[0])) / L <= tol * 0.2 and \
+               (a1[0] - a0[0]) * (b1[0] - a1[0]) + (a1[1] - a0[1]) * (b1[1] - a1[1]) > 0:
+                m[-1] = ('L', a0, b1); continue
+        m.append(s)
+    loop = m
+    if len(loop) < nmin or sum(1 for s in loop if s[0] == 'L') < nmin: return loop
+    out = []; i = 0; n = len(loop)
+    while i < n:
+        if loop[i][0] != 'L': out.append(loop[i]); i += 1; continue
+        best = None; j = i + nmin - 1
+        while j < n and all(loop[k][0] == 'L' for k in range(i, j + 1)):
+            pts = [loop[i][1]] + [loop[k][2] for k in range(i, j + 1)]
+            cr = _circ3(pts[0], pts[len(pts) // 3], pts[2 * len(pts) // 3])
+            if not cr: break
+            c, r = cr
+            if r > 2000 or r < 0.05: break
+            if any(abs(math.hypot(q[0] - c[0], q[1] - c[1]) - r) > tol for q in pts): break
+            if any(r - math.sqrt(max(0.0, r * r - (math.hypot(pts[k + 1][0] - pts[k][0], pts[k + 1][1] - pts[k][1]) / 2) ** 2)) > 0.05 for k in range(len(pts) - 1)): break   # 弓高 ≤ 0.05：真的是小段切出來的曲線
+            turns = [(pts[k + 1][0] - pts[k][0]) * (pts[k + 2][1] - pts[k + 1][1]) - (pts[k + 1][1] - pts[k][1]) * (pts[k + 2][0] - pts[k + 1][0]) for k in range(len(pts) - 2)]
+            if not (all(v > 1e-12 for v in turns) or all(v < -1e-12 for v in turns)): break
+            ccw = turns[0] > 0
+            tot = sum(abs(sweep(ang(c, pts[k]), ang(c, pts[k + 1]), ccw)) for k in range(len(pts) - 1))
+            if tot > 2 * math.pi + 1e-6: break
+            best = (j, c, ccw, tot); j += 1
+        if best:
+            j, c, ccw, tot = best
+            k = max(1, int(math.ceil(tot / (math.pi * 0.95))))                   # 一段弧不超過半圈：平均切
+            cut = [i + round((j - i + 1) * q / k) for q in range(k + 1)]
+            for q in range(k): out.append(('A', loop[cut[q]][1], loop[cut[q + 1] - 1][2], c, ccw))
+            i = j + 1
+        else: out.append(loop[i]); i += 1
+    return out
+
+
 # ------------------------------------------------------------------ 整理迴圈
 def normalize_circle(loop):
     """兩段（或多段）同心同半徑的弧組成的圓 → 一個全圓."""

@@ -26,6 +26,9 @@ lr = A.core.load('BM0101-20260717.STEP', step)
 dr = A.core.run([{'id': lr['parts'][0]['id'], 'qty': 10}], {'L': 300, 'W': 80, 'T': 2}, A.cfg.tool('T223'), A.cfg.preset('T223', '電木'),
                 dict(A.cfg.get('cam'), spacing=3.0, margin=3.0, allow_rotate=True), trim={'mode': 'none'})
 check('NC 跟電腦版逐字相同', A.core.nc(dr['id'] + '/0')[1] == nc['nc'])
+check('NC 跟標準答案逐字相同（電木 ×10，上機驗證過的做法）', nc['nc'] == (HERE / 'ref' / 'BM0101_x10_bakelite.NC').read_text())
+rc = E('run', dict(job, mat=dft['presets']['T223|碳纖'])); ncc = E('nc', {'ref': rc['id'] + '/0'})
+check('NC 跟標準答案逐字相同（碳纖 ×10）', ncc['nc'] == (HERE / 'ref' / 'BM0101_x10_carbon.NC').read_text())
 sm = E('sim', {'ref': r['id'] + '/0'}); check('模擬', sm['ok'] and len(sm['sim']['moves']) > 100)
 # 不可以轉 90°
 r2 = E('run', dict(job, parts=[{'id': pid, 'qty': 10, 'rot90': False}], sheet={'L': 80, 'W': 300, 'T': 2}))

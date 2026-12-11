@@ -7,7 +7,7 @@
   5. DXF 點區域：交叉線、重複線、斷開、相切、沒圍起來的線；開放式挖槽切出外框
   6. 開伺服器：/api/hello、上傳 STEP／DXF、選區域、算刀路
 """
-import sys, os, shutil, tempfile, json, py_compile, pathlib, traceback, urllib.request, time
+import math, sys, os, shutil, tempfile, json, py_compile, pathlib, traceback, urllib.request, time
 
 SRC = pathlib.Path(sys.argv[1]).resolve(); TESTS = pathlib.Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else SRC.parent / 'tests'
 RES = []
@@ -111,6 +111,11 @@ try:
         R = dxf2d.load(raw); ps = dxf2d.build(R, dxf2d.default_status(R), 'X')
         got = [(round(q.bbox[0], 2), round(q.bbox[1], 2), round(q.bbox[2] - q.bbox[0], 2), round(q.bbox[3] - q.bbox[1], 2), len(q.through) - 1) for q in ps]
         check(f'DXF 圖元：{nm}', got == want, got)
+    # 圓弧擬合：小段直線在同一個圓上 → G2／G3；共線的小段 → 一條
+    sq = [('L', (0, 0), (5, 0)), ('L', (5, 0), (10, 0)), ('L', (10, 0), (10, 10)), ('L', (10, 10), (0, 10)), ('L', (0, 10), (0, 0))]
+    circ = [('L', (10 * math.cos(k * math.pi / 18), 10 * math.sin(k * math.pi / 18)), (10 * math.cos((k + 1) * math.pi / 18), 10 * math.sin((k + 1) * math.pi / 18))) for k in range(36)]
+    fa, fb = geom.fit_arcs(sq), geom.fit_arcs(circ)
+    check('圓弧擬合：共線合併、36 段圓 → 弧', len(fa) == 4 and all(s[0] == 'A' for s in fb) and len(fb) <= 4 and all(abs(geom.dist(s[1], (0, 0)) - 10) < 1e-6 for s in fb), (len(fa), [s[0] for s in fb]))
     # 伺服器
     import cfg as cfgmod, web
     root = tmp / 'root'; (root / 'Data').mkdir(parents=True)

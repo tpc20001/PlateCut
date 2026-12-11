@@ -11,7 +11,7 @@
 """
 import math
 import geom
-from geom import (dist, ang, sweep, seg_start, seg_end, seg_len, poly, area, inside, bbox, transform, normalize_circle,
+from geom import (fit_arcs, dist, ang, sweep, seg_start, seg_end, seg_len, poly, area, inside, bbox, transform, normalize_circle,
                   classify, orient_material_right, offset_left, is_closed, rotate_start, _seg_x)
 
 DEFAULTS = {
@@ -64,7 +64,7 @@ def prepare_part(part, tool_dia):
     """回傳 {'contour': [(loop, is_hole)], 'pockets': [{'depth', 'loops': [(loop, is_island)]}], 'warnings', 'bbox'}."""
     r = tool_dia / 2.0
     warns = list(part.get('warnings') or [])
-    thr = [normalize_circle(lp) for lp in part['through']]
+    thr = [fit_arcs(normalize_circle(lp)) for lp in part['through']]       # 小段直線 → 圓弧
     contour = []
     for lp, lvl in classify(thr):
         hole = lvl % 2 == 1
@@ -77,7 +77,7 @@ def prepare_part(part, tool_dia):
     holes = _nn_order(holes)
     pockets = []
     for pk in sorted(part.get('pockets') or [], key=lambda p: p['depth']):
-        loops = [normalize_circle(lp) for lp in pk['loops']]
+        loops = [normalize_circle(lp) if pk.get('open') else fit_arcs(normalize_circle(lp)) for lp in pk['loops']]   # 有開放邊的不合併（要對得上開放邊）
         opens = [tuple(m) for m in pk.get('open') or []]           # 開放的邊（碰到零件外面）：刀要切出去
         items = []
         for lp, lvl in classify(loops):
