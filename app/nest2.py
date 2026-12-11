@@ -102,6 +102,7 @@ def min_dist(P, Q, limit):
 
 
 _MEMO = {}
+SAFE = 0.01                                               # 互扣／錯位的安全餘量（mm）
 
 
 def _memo(name, key, fn):
@@ -117,6 +118,7 @@ def _key(polys, *a): return (tuple(tuple((round(x, 4), round(y, 4)) for x, y in 
 
 def best_pair(pts, w, h, S, r=None):
     """A（0°）＋B（180°）最緊的一組 → {'dx', 'dy', 'w', 'h'}（B 的 bbox 左下角相對 A）或 None（算過的會記住）."""
+    S = S + SAFE                                          # 外形是折線近似圓弧，多留一點
     if not pts: return None
     return _memo('pair', _key([pts], w, h, S), lambda: _best_pair(pts, w, h, S, r))
 
@@ -184,6 +186,7 @@ def _free(F, x, eps=1e-9):
 
 def lattice(polys, uw, uh, S, r=None):
     """一個單位（一顆或一對）的外框們 → {'px', 'dy', 'sx'}：同一排間隔 px、排距 dy、每排往右錯開 sx；比方框排列密才回傳（算過的會記住）."""
+    S = S + SAFE
     return _memo('lat', _key(polys, uw, uh, S), lambda: _lattice(polys, uw, uh, S, r))
 
 
