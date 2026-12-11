@@ -304,9 +304,41 @@ def _valid(new, orig):
     return True
 
 
-def offset_left(loop, d):
+def loop_ok(lp, tol=1e-3):
+    """刀路驗算：每段圓弧頭尾在同一個半徑上、每一段都接得上."""
+    if not lp: return False
+    if len(lp) == 1 and lp[0][0] in 'LA': return False                     # 只有一段（直線或沒有閉合的弧）不是一圈
+    for i, s in enumerate(lp):
+        if s[0] == 'A' and abs(dist(s[1], s[3]) - dist(s[2], s[3])) > tol: return False
+        if len(lp) > 1 and s[0] != 'C' and lp[i - 1][0] != 'C' and dist(seg_end(lp[i - 1]), seg_start(s)) > tol: return False
+    return True
+
+
+def offset_left(loop, d, _fallback=True):
     """整個迴圈往左偏移 d（含轉角補圓弧、重疊修剪、太小的段拿掉）。回傳 (新迴圈, 警告列表).
-    d 可以是一個數字，或每一段各自的距離（list，負的＝往右／往外，給開放式口袋「切出去」用）."""
+    d 可以是一個數字，或每一段各自的距離（list，負的＝往右／往外，給開放式口袋「切出去」用）.
+    算完一定驗算（loop_ok）；不對就把這一圈切成細小直線再算一次；還不對就不出這一圈（不會輸出壞掉的刀路）."""
+    res, warns = _offset_left(loop, d)
+    if len(res) == 1 and res[0][0] == 'A' and dist(res[0][1], res[0][2]) < 1e-6:      # 頭尾同一點的單段圓弧＝整圓
+        s = res[0]; res = [('C', s[3], dist(s[1], s[3]), s[4], s[1])]
+    DM = max(abs(x) for x in (d if isinstance(d, (list, tuple)) else [d])) if loop else 0
+    ob = bbox([loop]); rb = bbox([res]) if res else ob; m_ = 2 * DM + 1.0
+    inside = rb[0] >= ob[0] - m_ and rb[1] >= ob[1] - m_ and rb[2] <= ob[2] + m_ and rb[3] <= ob[3] + m_   # 刀路不能跑出零件外框太多
+    if not res or (loop_ok(res) and inside): return res, warns
+    if _fallback:
+        D = list(d) if isinstance(d, (list, tuple)) else [d] * len(loop)
+        segs, DD = [], []
+        for k, s in enumerate(loop):
+            pts = poly([s], 3)
+            for a_, b_ in zip(pts, pts[1:]):
+                if dist(a_, b_) > 1e-6: segs.append(('L', a_, b_)); DD.append(D[k])
+        if len(segs) >= 3:
+            r2, w2 = offset_left(segs, DD, False)
+            if r2 and loop_ok(r2): return r2, w2 + ['ℹ 這一圈形狀比較複雜，補正改用細小直線段算']
+    return [], warns + ['⚠ 這一圈補正算不出來（形狀太窄或太複雜），沒有加工，請檢查圖面']
+
+
+def _offset_left(loop, d):
     warns = []
     D = list(d) if isinstance(d, (list, tuple)) else [d] * len(loop)
     d = max(D) if D else 0
@@ -336,7 +368,7 @@ def offset_left(loop, d):
                 corners[i] = ('A', ea, sb, V, False)          # 右轉 → 外側補一段順時針圓弧
             else:
                 if a[0] == 'L' or b[0] == 'L' or dist(a[3], b[3]) > 1e-6: sharp_in += 1
-                xs = _isect(a, b)
+                xs = [p for p in _isect(a, b) if dist(p, V) <= 4 * max(abs(D[i]), abs(D[j])) + 1.0]   # 幾乎平行時交點會跑到很遠：不要
                 if not xs:
                     corners[i] = ('L', ea, sb); continue
                 mid = mul(add(ea, sb), 0.5)
@@ -355,7 +387,7 @@ def offset_left(loop, d):
                 if dist(c[1], c[2]) > 1e-6: res.append(c)
         res = _fix_chain(res)
         if self_intersects(res): warns.append('有地方比刀還窄，補正後的刀路自己交叉了，請看預覽')
-        if sharp_in + dropped:
+        if (sharp_in + dropped) and d > 0:
             warns.append(f'ℹ {sharp_in + dropped} 個內角是尖角或 R 比刀小：自動讓刀過去，那裡會留下刀的圓角 R{d:g}，不會切到外形')
         return res, warns
     return [], ['補正算不出來']

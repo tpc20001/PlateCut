@@ -549,8 +549,11 @@ class Regions:
                 full = all(abs(b[k] - ov[k]) <= tol for k in range(4))
                 if not full and len(inside) < 0.8 * (len(rest) - 1): continue      # 包住全部，或至少 80% 的圖形
                 w, h = b[2] - b[0], b[3] - b[1]
-                paper = _paper(w, h)
-                cells = nfaces.get(o['comp'], 0) >= 4                            # 連著標題欄的格子
+                sg = [self.seg2d(hh) for hh in o['he']]
+                rect = all(s[0] == 'L' and (abs(s[1][0] - s[2][0]) < 1e-6 or abs(s[1][1] - s[2][1]) < 1e-6) for s in sg) and abs(o['area']) >= 0.98 * w * h   # 圖框＝水平／垂直直線圍成的長方形（被標題欄切成很多段也算）
+                paper = rect and _paper(w, h)
+                big_face = max((f['area'] for f in self.faces if f['comp'] == o['comp']), default=0)
+                cells = rect and nfaces.get(o['comp'], 0) >= 4 and big_face >= 0.6 * abs(o['area'])   # 連著標題欄的格子（中間的繪圖區要佔大部分）
                 inner = prev is not None and w >= 0.8 * (prev[2] - prev[0]) and h >= 0.8 * (prev[3] - prev[1])
                 big = [x for x in inside if abs(x['area']) >= 0.03 * abs(o['area'])]
                 nested = any(_pin(y['poly'][0], x) for x in big for y in inside if y is not x)   # 裡面有「自己也帶孔」的大圖形＝零件
@@ -573,16 +576,27 @@ class Regions:
     def _inner_pt(self, f, size):
         """區域裡面的一點：從最長的那段邊往左一點點."""
         best = None
-        for h in f['he']:
-            s = self.edges[h[0]][2]; L = s.length()
+        for h in f['he']:                                  # 最長的直線邊優先（圓弧畫成折線會內縮，點容易掉到外面）
+            s = self.edges[h[0]][2]; L = s.length() * (1.0 if s.k == 'L' else 0.5)
             if best is None or L > best[0]: best = (L, h)
-        L, (k, d) = best; s = self.edges[k][2]
+        _, (k, d) = best; s = self.edges[k][2]; L = s.length()
         m = s.at(0.5); th, _ = self._dir(k, d)
         if s.k == 'A':
             a = s.a0 + s.sw / 2; th = math.atan2(math.cos(a), -math.sin(a)) if d == 0 else math.atan2(-math.cos(a), math.sin(a))
-        for e in (min(0.05, L * 0.05, size * 0.01), 0.005, 0.0005):
+        for e in (min(0.05, L * 0.05, size * 0.01), 0.005, 0.0005, 0.15, 0.4, 1.0, 2.5):
+            if e > size * 0.3: continue
             q = (m[0] - math.sin(th) * e, m[1] + math.cos(th) * e)
             if _pin(q, f): return q
+        P = f['poly']; n = len(P); ys = [q[1] for q in P]                  # 最後手段：掃水平線找裡面的點
+        for kk in range(1, 20):
+            y = min(ys) + (max(ys) - min(ys)) * kk / 20; X = []
+            for i in range(n):
+                (x0, y0), (x1, y1) = P[i], P[(i + 1) % n]
+                if (y0 <= y < y1) or (y1 <= y < y0): X.append(x0 + (y - y0) * (x1 - x0) / (y1 - y0))
+            X.sort()
+            if len(X) >= 2 and X[1] - X[0] > 1e-6:
+                q = ((X[0] + X[1]) / 2, y)
+                if _pin(q, f): return q
         return m
 
     def seg2d(self, h):
@@ -597,11 +611,11 @@ PAPERS = [(1189, 841), (841, 594), (594, 420), (420, 297), (297, 210), (210, 148
 
 
 def _paper(w, h):
-    """紙張大小（A0～A5、Letter、Tabloid、Legal；比例 1:1、1:2、1:5、1:10、2:1），±4%."""
+    """紙張大小（A0～A5、Letter、Tabloid、Legal；比例 1:1、1:2、1:5、1:10），±2%."""
     w, h = max(w, h), min(w, h)
-    for s in (1, 2, 5, 10, 0.5):
+    for s in (1, 2, 5, 10):
         for W, H in PAPERS:
-            if abs(w - W * s) <= 0.04 * W * s and abs(h - H * s) <= 0.04 * H * s: return True
+            if abs(w - W * s) <= 0.02 * W * s and abs(h - H * s) <= 0.02 * H * s: return True
     return False
 
 

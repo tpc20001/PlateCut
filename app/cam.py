@@ -83,7 +83,10 @@ def prepare_part(part, tool_dia):
         for lp, lvl in classify(loops):
             island = lvl % 2 == 1
             lp = orient_material_right(lp, not island)              # 口袋外圈＝像孔（逆時針），島＝像外框（順時針）
-            dd = [-OPEN_OVER if opens and any(dist(seg_mid(s), m) < 2e-3 for m in opens) else r for s in lp] if opens else r
+            def is_open(s):
+                if s[0] == 'C': return any(abs(dist(m, s[1]) - s[2]) < 2e-3 for m in opens)      # 整圓：開放邊的中點在這個圓上
+                return any(dist(seg_mid(s), m) < 2e-3 for m in opens)
+            dd = [-OPEN_OVER if opens and is_open(s) else r for s in lp] if opens else r
             off, w = offset_left(lp, dd)
             for x in w: warns.append(f'口袋 {pk["depth"]}：' + x)
             if off: items.append((rotate_start(off), island))
