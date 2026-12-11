@@ -304,7 +304,7 @@ function asmView(A, onOK) {
       <div class="mut" style="font-size:12px">拖曳旋轉、滾輪／兩指縮放；點清單的零件會亮起來。</div></div>
     <div class="al"><div class="row" style="justify-content:space-between;margin-bottom:6px;gap:6px;flex-wrap:wrap"><b>零件清單</b><span><button class="b sm" id="aOpen">全部展開</button> <button class="b sm" id="aFold">全部收合</button> <button class="b sm" id="aAll">全選</button> <button class="b sm" id="aNone">全不選</button></span></div>
       <div id="alist">${list()}</div>
-      <div class="row" style="margin-top:10px;justify-content:space-between;gap:8px;flex-wrap:wrap"><label class="f" style="align-items:center;gap:6px">套數<span class="qty"><button id="aSm">−</button><input id="aSets" inputmode="numeric" value="${Math.max(1, +((S.form || {}).sets) || 1)}"><button id="aSp">＋</button></span></label><span class="mut" id="aSum"></span><button class="b acc" id="aOK">✔ 確定（匯入左邊）</button></div></div></div>`, true);
+      <div class="row afoot"><label class="f" style="align-items:center;gap:6px">套數<span class="qty"><button id="aSm">−</button><input id="aSets" inputmode="numeric" value="${Math.max(1, +((S.form || {}).sets) || 1)}"><button id="aSp">＋</button></span></label><span class="mut" id="aSum"></span><button class="b acc" id="aOK">✔ 確定（匯入左邊）</button></div></div></div>`, true);
   const cv = $('#c3'), ctx = cv.getContext('2d');
   let yaw = -0.7, pitch = 0.55, zoom = 1, ex = 0, hi = -1;
   // 每個零件的外形（點數太多就抽稀）
