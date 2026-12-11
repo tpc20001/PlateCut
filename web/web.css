@@ -44,3 +44,5 @@ details.steps summary{cursor:pointer;color:var(--sub);font-size:13px;margin:6px 
   .pcard .body{flex:1;min-width:0}
   .drop{padding:22px 12px}
 }
+
+.tg{display:inline-block;padding:1px 8px;border-radius:9px;background:var(--acc,#2a7);color:#fff;font-size:13px;vertical-align:2px}

@@ -106,7 +106,7 @@ async function upload(files) {
     toast(`讀取 ${file.name}…`, 8000);
     const j = await api('/api/step', { method: 'POST', body: await file.arrayBuffer(), headers: { 'X-Filename': encodeURIComponent(file.name), 'Content-Type': 'application/octet-stream' } });
     if (!j.ok) { toast('❌ ' + j.message, 6000); continue }
-    for (const p of j.parts) { p.qty = 1; S.parts.push(p) }
+    for (const p of j.parts) { p.qty = p.qty || 1; S.parts.push(p) }
     toast(`✅ ${file.name}：${j.parts.length} 個零件`);
     if (j.dxf && !firstDxf) firstDxf = j.dxf;
     if (j.parts.some(p => p.ask && p.ask.length)) setTimeout(() => view3d(j.parts.find(p => p.ask && p.ask.length)), 300);
@@ -172,7 +172,7 @@ function drawRes() {
       <button class="b sm" id="sugGo">改用 ${r.suggest.new_step} 重算</button></div>` : ''}
     ${!probs.length && r.sheets.length ? '<div class="msg ok">✅ 檢查過：每一圈都有回到起點、圓弧都對、結尾 Z25／M5／M30、沒有中文和 G28</div>' : ''}</div>`;
   for (const s of r.sheets) {
-    h += `<div class="card sheet"><div class="row" style="justify-content:space-between"><h2 style="margin:0">第 ${s.index} 片　<span class="mut" style="font-size:13px">${s.count} 個，利用率 ${s.util}%${s.trim ? `，✂ ${esc(s.trim.kind)}${s.trim.left ? `，剩下 ${s.trim.left[0]} × ${s.trim.left[1]} 的方料` : ''}` : ''}</span></h2>
+    h += `<div class="card sheet"><div class="row" style="justify-content:space-between"><h2 style="margin:0">第 ${s.index} 片${s.tlabel ? `　<span class="tg">${s.tlabel}</span>` : ''}　<span class="mut" style="font-size:13px">${s.count} 個，利用率 ${s.util}%${s.trim ? `，✂ ${esc(s.trim.kind)}${s.trim.left ? `，剩下 ${s.trim.left[0]} × ${s.trim.left[1]} 的方料` : ''}` : ''}</span></h2>
       <span class="mut">⏱ ${fmtT(s.stats.time_s)}</span></div>
       <div style="margin:8px 0">${sheetSvg(s, j.sheet)}</div>
       ${S.trim === 'manual' ? `<div class="row" style="margin-bottom:8px"><button class="b sm" data-draw="${s.index}">✏ 畫裁切線</button><button class="b sm" data-undo="${s.index}">↶ 退一點</button><button class="b sm acc" data-apply="${s.index}">✔ 套用（自動貼近拉直）</button><span class="mut" style="font-size:12.5px">從板邊外面開始點，只能水平／垂直，最後點到板邊外面</span></div>` : ''}

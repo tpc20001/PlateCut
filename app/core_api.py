@@ -13,18 +13,20 @@ def ascii_stem(s, default='PART'):
     return s[:40] or default
 
 
-def nc_name(parts, r, s):
+def nc_name(parts, r, s, tag=''):
     """NC 檔名：一種零件＝零件_x數量；多種＝零件名_x數量 接起來；問題＝_CHECK."""
-    stems = sorted({p['ascii'] for p in parts if p['qty'] > 0})
-    if len(stems) == 1: core = f'{stems[0]}_x{s["count"]}'
+    def nm_of(p):                                         # 零件名稱的英數字；全是中文就用檔名
+        return re.sub(r'[^A-Za-z0-9_\-]+', '', p['name'] or '')[:40] or p['ascii']
+    kinds = {nm_of(p) for p in parts if p['qty'] > 0}
+    if len(kinds) == 1: core = f'{next(iter(kinds))}_x{s["count"]}'
     else:
         cnt = {}
         for pr in s['parts']:
-            k = ascii_stem(parts[pr['id']]['name']); cnt[k] = cnt.get(k, 0) + 1
+            k = nm_of(parts[pr['id']]); cnt[k] = cnt.get(k, 0) + 1
         items = [f'{k}_x{n}' for k, n in sorted(cnt.items())]
         core = '_'.join(items)
         if len(core) > 90: core = '_'.join(items[:3]) + f'_MORE{len(items) - 3}'
-    nm = core + (f'_S{s["index"]}' if len(r['sheets']) > 1 else '') + '.NC'
+    nm = core + tag + (f'_S{s["index"]}' if len(r['sheets']) > 1 else '') + '.NC'
     if s['stats']['problems']: nm = nm.replace('.NC', '_CHECK.NC')
     return nm
 
@@ -46,7 +48,7 @@ class Session:
     def part_view(self, p, fid, name, pid=None):
         pid = pid or self._new_id(); d = p.to_json(); d['file'] = name; d['ascii'] = ascii_stem(name); d['fid'] = fid; d['solid'] = p.solid
         self.parts[pid] = d
-        return {'id': pid, 'name': d['name'], 'file': name, 'thickness': d['thickness'], 'fid': fid, 'dxf': bool(getattr(p, 'dxf', False)), 'solid': p.solid, 'bbox': d['bbox'], 'warnings': d['warnings'],
+        return {'id': pid, 'name': d['name'], 'file': name, 'thickness': d['thickness'], 'fid': fid, 'dxf': bool(getattr(p, 'dxf', False)), 'solid': p.solid, 'qty': max(1, int(getattr(p, 'qty', 1) or 1)), 'bbox': d['bbox'], 'warnings': d['warnings'],
                 'ask': d['ask'], 'axes': d['axes'], 'flipped': d['flipped'], 'axis': d.get('axis', 0),
                 'pockets': [pk['depth'] for pk in d['pockets']], 'holes': max(0, len(d['through']) - 1),
                 'outline': [step2d.loop_poly(lp, 8) for lp in d['through']],
@@ -137,16 +139,47 @@ class Session:
         except Exception:
             return {'ok': False, 'message': '板材的長、寬、厚都要填'}
         if min(sh.values()) <= 0: return {'ok': False, 'message': '板材的長、寬、厚都要大於 0'}
-        r = job.run(parts, sh, tool, mat, st, sets=max(1, int(sets or 1)), trim=trim or {'mode': 'none'})
+        sets = max(1, int(sets or 1)); trim = trim or {'mode': 'none'}
+        groups = {}                                       # 板厚分組：STEP 零件用自己的厚度，DXF（0）用板材厚度
+        for p in parts:
+            t = p['thickness'] if p['thickness'] and p['qty'] > 0 else sh['T']
+            k = next((g for g in groups if abs(g - t) <= 0.05), None)
+            groups.setdefault(t if k is None else k, []).append(p)
+        if len(groups) <= 1 and all(abs(g - sh['T']) <= 0.05 for g in groups):
+            r = job.run(parts, sh, tool, mat, st, sets=sets, trim=trim)
+            for s in r['sheets']: s['file'] = nc_name(parts, r, s)
+        else:
+            r = self._run_groups(groups, sh, tool, mat, st, sets, trim)
         ncs = []
         for s in r['sheets']:
-            s['file'] = nc_name(parts, r, s); s['saved'] = None; ncs.append(s['nc'])
+            s['saved'] = None; ncs.append(s['nc'])
             s['nc_head'] = '\n'.join(s['nc'].splitlines()[:14]); s['nc_lines'] = s['nc'].count('\n')
             del s['nc']
         rid = self._new_id(); self.results[rid] = {'r': r, 'nc': ncs, 't': time.time()}
         for k in sorted(self.results, key=lambda k: self.results[k].get('t', 0))[:-self.keep]: self.results.pop(k, None)
         self.log(f'算刀路：{len(r["sheets"])} 片板，{sum(s["count"] for s in r["sheets"])} 個零件，{round(r["total_time_s"] / 60, 1)} 分鐘（還沒存檔）')
         return {'ok': True, 'id': rid, 'result': r, 'tool': tool, 'mat': mat, 'sheet': sh}
+
+    def _run_groups(self, groups, sh, tool, mat, st, sets, trim):
+        """不同板厚＝不同板材：每種厚度各自排版、各自出 NC（檔名加 _T厚度），結果接在一起."""
+        out = {'sheets': [], 'warnings': [], 'unfit': 0, 'total_time_s': 0, 'cap': None, 'how': None, 'suggest': None, 'groups': []}
+        for T in sorted(groups):
+            gp = [p for p in groups[T]]
+            if not any(p['qty'] > 0 for p in gp): continue
+            r = job.run(gp, dict(sh, T=T), tool, mat, st, sets=sets, trim=trim)
+            lab = f'{T:g} mm'
+            for w in r['warnings']:
+                if w not in out['warnings'] and not w.startswith('ℹ 排法'): out['warnings'].append(w if '間距' in w else (w[:2] + f'【{lab}】' + w[2:] if w[:1] in '⛔ℹ⚠' else f'【{lab}】{w}'))
+            for s in r['sheets']:
+                s['file'] = nc_name(gp, r, s, f'_T{T:g}'.replace('.', 'p'))
+                s['T'] = T; s['tlabel'] = lab; s['index'] = len(out['sheets']) + 1
+                out['sheets'].append(s)
+            out['unfit'] += r['unfit']; out['total_time_s'] += r['total_time_s']; out['spacing'] = r.get('spacing')
+            out['groups'].append({'T': T, 'sheets': len(r['sheets']), 'count': sum(s['count'] for s in r['sheets']), 'time_s': r['total_time_s'],
+                                  'parts': sorted({p['name'] for p in gp if p['qty'] > 0})})
+        if len(out['groups']) > 1:
+            out['warnings'].insert(0, 'ℹ 不同板厚分開排：' + '、'.join(f'{g["T"]:g} mm {g["count"]} 個（{g["sheets"]} 片）' for g in out['groups']))
+        return out
 
     def add_nc(self, name, raw):
         """使用者丟進來的 NC（例如 Mastercam 出的）→ 檢查＋可以模擬."""

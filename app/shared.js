@@ -31,7 +31,7 @@ function sheetSvg(s, sh) {
 async function sheetJpg(idx) {
   const s = S.res && S.res.result.sheets[idx], svg = document.querySelector(`svg[data-sheet="${idx + 1}"]`); if (!s || !svg) return '';
   try {
-    const r = S.res, m = r.mat || {}, sh = r.sheet;
+    const r = S.res, m = r.mat || {}, sh = s.T ? Object.assign({}, r.sheet, { T: s.T }) : r.sheet;
     // 範圍：L 形（或直切）裁板線切下來的那塊 X × Y；沒有裁板就用刀路範圍；Z＝板厚
     let X = s.range ? s.range[2] : sh.L, Y = s.range ? s.range[3] : sh.W;
     if (s.trim && s.trim.path) { const px = s.trim.path.map(p => p[0]).filter(v => v > 0 && v < sh.L), py = s.trim.path.map(p => p[1]).filter(v => v > 0 && v < sh.W); X = px.length ? Math.max(...px) : sh.L; Y = py.length ? Math.max(...py) : sh.W }

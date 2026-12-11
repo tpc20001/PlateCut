@@ -335,6 +335,51 @@ class Extractor:
     def E_items(self):
         return sorted(self.m.E.items())
 
+    def products(self):
+        """組合件：每個實體 → (零件名稱, 在組合件裡用了幾次)。找不到就是 {}."""
+        E = self.m.E; R = lambda v: v[1] if isinstance(v, tuple) and v and v[0] == 'R' else None
+        S = lambda v: _decode_str(v[1]).strip() if isinstance(v, tuple) and v and v[0] == 'S' else ''
+        item_rep, links, rep_pd, pd_name, uses = {}, {}, {}, {}, {}
+        for eid, (t, a) in E.items():
+            if t == 'COMPLEX' or not isinstance(a, list): continue
+            if t.endswith('REPRESENTATION') and len(a) > 1 and isinstance(a[1], list):
+                for it in a[1]:
+                    if R(it): item_rep.setdefault(R(it), eid)
+            elif t == 'SHAPE_REPRESENTATION_RELATIONSHIP' and len(a) > 3 and R(a[2]) and R(a[3]):
+                links.setdefault(R(a[2]), set()).add(R(a[3])); links.setdefault(R(a[3]), set()).add(R(a[2]))
+            elif t == 'SHAPE_DEFINITION_REPRESENTATION' and len(a) > 1:
+                pt, pa = E.get(R(a[0]), (None, None))
+                if pt == 'PRODUCT_DEFINITION_SHAPE' and pa and len(pa) > 2 and E.get(R(pa[2]), ('',))[0] == 'PRODUCT_DEFINITION':
+                    rep_pd[R(a[1])] = R(pa[2])
+            elif t == 'PRODUCT_DEFINITION' and len(a) > 2:
+                ft, fa = E.get(R(a[2]), (None, None))
+                if fa and len(fa) > 2:
+                    pt, pa = E.get(R(fa[2]), (None, None))
+                    if pt == 'PRODUCT' and pa: pd_name[eid] = S(pa[1]) or S(pa[0])
+            elif t == 'NEXT_ASSEMBLY_USAGE_OCCURRENCE' and len(a) > 4 and R(a[3]) and R(a[4]):
+                uses.setdefault(R(a[4]), []).append(R(a[3]))
+        if not rep_pd: return {}
+        memo = {}
+
+        def count(pd, depth=0):
+            if pd not in uses or depth > 50: return 1
+            if pd not in memo: memo[pd] = sum(count(q, depth + 1) for q in uses[pd])
+            return memo[pd]
+
+        def find_pd(rep):
+            seen, todo = {rep}, [rep]
+            while todo:
+                r = todo.pop()
+                if r in rep_pd: return rep_pd[r]
+                for q in links.get(r, ()):
+                    if q not in seen: seen.add(q); todo.append(q)
+            return None
+        out = {}
+        for eid, _, _ in self.solids():
+            pd = find_pd(item_rep.get(eid))
+            if pd: out[eid] = (pd_name.get(pd, ''), count(pd), pd)
+        return out
+
 
 def _seg_to_2d(seg, O, u, v, n):
     P = lambda p: (round(v_dot(v_sub(p, O), u), 6), round(v_dot(v_sub(p, O), v), 6))
@@ -507,10 +552,32 @@ def load_step(path_or_text, name=None, orient=None):
     sols = ex.solids()
     parts = []
     base = name or 'part'
+    try: prod = ex.products() if len(sols) > 1 else {}
+    except Exception: prod = {}
+    per_pd = {}
+    for eid, _, _ in sols:
+        if eid in prod: per_pd[prod[eid][2]] = per_pd.get(prod[eid][2], 0) + 1
+    seen_pd = {}
     for i, (eid, sname, faces) in enumerate(sols):
         nm = base if len(sols) == 1 else f'{base}-{i + 1}'
+        qty = 1
+        if eid in prod and prod[eid][0]:                 # 組合件：用零件名稱、用了幾次＝數量
+            pn, qty, pd = prod[eid]
+            seen_pd[pd] = seen_pd.get(pd, 0) + 1
+            nm = pn if per_pd[pd] == 1 else f'{pn}-{seen_pd[pd]}'
         ax, fl = (orient or {}).get(i, (None, False))
         pt = analyze_solid(ex, nm, faces, ax, fl)
-        pt.solid = i
+        pt.solid = i; pt.qty = qty
         if pt.through: parts.append(pt)
-    return parts
+    return _merge_same(parts)
+
+
+def _merge_same(parts):
+    """同名、同厚度、同大小、同孔數的實體（組合件裡每個用到的地方都存一份）→ 合成一個，數量相加."""
+    out, key = [], {}
+    for p in parts:
+        bx = p.bbox if getattr(p, 'bbox', None) else (0, 0, 0, 0)
+        k = (p.name, round(p.thickness or 0, 2), round(bx[2] - bx[0], 2), round(bx[3] - bx[1], 2), len(p.through), len(p.pockets or []))
+        if k in key: key[k].qty = getattr(key[k], 'qty', 1) + getattr(p, 'qty', 1); continue
+        key[k] = p; out.append(p)
+    return out

@@ -47,4 +47,16 @@ bad = E('load', {'name': 'x.step'}, b'hello'); check('壞檔案說人話', not b
 check('間距 < 刀徑', any('⛔' in w for w in E('run', dict(job, spacing=1))['result']['warnings']))
 check('過期的結果', not E('nc', {'ref': 'nope/0'})['ok'])
 check('不認得的指令', not E('zzz')['ok'])
+# 組合件 STEP：零件名稱、用了幾次＝數量（含子組合件）、不同板厚分開排
+import make_asm
+for dup in (False, True):
+    ra = E('load', {'name': 'ASM_TEST.STEP'}, make_asm.make(dup).encode('latin-1'))
+    got = sorted((p['name'], p['thickness'], p['qty']) for p in ra['parts']) if ra['ok'] else ra
+    check('組合件拆零件＋數量' + ('（每個實例都存一份）' if dup else '（含子組合件）'), got == [('BM0101', 2.0, 2 if dup else 5), ('BM0102', 4.0, 3)], got)
+ra = E('load', {'name': 'ASM_TEST.STEP'}, make_asm.make().encode('latin-1'))
+rg = E('run', dict(job, parts=[{'id': p['id'], 'qty': p['qty']} for p in ra['parts']], trim={'mode': 'auto'}))
+sh = rg['result']['sheets'] if rg['ok'] else []
+check('不同板厚分開排、檔名加厚度', [(s['T'], s['file'], s['count']) for s in sh] == [(2.0, 'BM0101_x5_T2.NC', 5), (4.0, 'BM0102_x3_T4.NC', 3)], [(s.get('T'), s['file'], s['count']) for s in sh])
+z = [min(float(v) for v in __import__('re').findall(r'Z(-?[\d.]+)', E('nc', {'ref': f"{rg['id']}/{i}"})['nc'])) for i in range(len(sh))]
+check('每種板厚切到自己的深度', z == [-2.1, -4.1], z)
 print('ENGINE TEST:', 'ALL PASS' if ok_all else 'FAIL'); sys.exit(0 if ok_all else 1)

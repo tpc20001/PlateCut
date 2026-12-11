@@ -152,7 +152,7 @@ async function addFiles(list) {
     catch (e) { j = { ok: false, message: String(e.message || e) } }
     const i = S.parts.indexOf(ph);
     if (!j.ok) { S.parts[i] = { id: ph.id, name: file.name, err: j.message }; drawParts(); continue }
-    for (const p of j.parts) { p.qty = 1; p.rot90 = true }
+    for (const p of j.parts) { p.qty = p.qty || 1; p.rot90 = true }
     S.parts.splice(i, 1, ...j.parts);
     if (j.dxf && !firstDxf) firstDxf = j.dxf;
     const tp = j.parts.find(p => p.thickness > 0);
@@ -185,7 +185,7 @@ function drawParts() {
   $('#drop').classList.toggle('small', S.parts.length > 0); $('#drop').hidden = S.parts.length > 0; $('#lhead').hidden = !S.parts.length;
   $('#pcount').textContent = S.parts.length ? `${ok.length} 個，每套 ${ok.reduce((a, p) => a + p.qty, 0)} 顆` : '';
   const Ts = [...new Set(ok.filter(p => p.thickness > 0).map(p => p.thickness))];
-  box.innerHTML = (Ts.length > 1 ? `<div class="msg w">⚠ 零件厚度不一樣：${Ts.join('、')} mm</div>` : '') + S.parts.map((p, i) => {
+  box.innerHTML = (Ts.length > 1 ? `<div class="msg i">ℹ 有 ${Ts.length} 種板厚（${Ts.sort((a, b) => a - b).join('、')} mm），會分開排、各自出 NC</div>` : '') + S.parts.map((p, i) => {
     if (p.busy) return `<div class="pcard busy"><div class="nm"><b>⏳ ${esc(p.name)}</b></div><small>讀取中…</small></div>`;
     if (p.err) return `<div class="pcard err"><div class="nm"><b>${esc(p.name)}</b><button class="b sm" data-rm="${i}">✕</button></div><small style="color:var(--bad)">❌ ${esc(p.err)}</small></div>`;
     const [x0, y0, x1, y1] = p.bbox;
@@ -238,7 +238,7 @@ function drawRes() {
     ${!probs.length && r.sheets.length ? '<div class="msg ok">✅ 檢查過：每一圈都有回到起點、圓弧都對、結尾 Z25／M5／M30、沒有中文和 G28</div>' : ''}
     <div class="tips">上機：校平台面後，零點往上扣「板厚＋布膠 0.3」（2 mm 板扣 2.3）。空跑：刀夾著，零點再多扣 20。</div></div>`;
   for (const s of r.sheets) {
-    h += `<div class="card sheet"><div class="row" style="justify-content:space-between"><h2 style="margin:0">第 ${s.index} 片　<span class="mut" style="font-size:13px">${s.count} 個${s.trim ? `，✂ ${esc(s.trim.kind)}${s.trim.left ? `，剩 ${s.trim.left[0]} × ${s.trim.left[1]}` : ''}` : ''}</span></h2><span class="mut">⏱ ${fmtT(s.stats.time_s)}</span></div>
+    h += `<div class="card sheet"><div class="row" style="justify-content:space-between"><h2 style="margin:0">第 ${s.index} 片${s.tlabel ? `　<span class="tg">${s.tlabel}</span>` : ''}　<span class="mut" style="font-size:13px">${s.count} 個${s.trim ? `，✂ ${esc(s.trim.kind)}${s.trim.left ? `，剩 ${s.trim.left[0]} × ${s.trim.left[1]}` : ''}` : ''}</span></h2><span class="mut">⏱ ${fmtT(s.stats.time_s)}</span></div>
       <div style="margin:8px 0">${sheetSvg(s, j.sheet)}</div>
       <div class="mut" style="font-size:12.5px">📄 ${esc(s.file)}　刀路範圍 X ${s.range[0]}～${s.range[2]}、Y ${s.range[1]}～${s.range[3]}</div>
       <details class="steps"><summary>步驟（${s.stats.steps.length}）</summary><table class="t"><tr><th>#</th><th>類型</th><th class="r">深度</th><th class="r">每次</th><th class="r">次數</th><th class="r">時間</th></tr>
@@ -246,7 +246,7 @@ function drawRes() {
       <div class="dlrow"><button class="b" data-sim="${s.index - 1}">▶ 模擬</button><button class="b acc" data-dl="${s.index - 1}">⬇ NC＋JPG</button><button class="b sm" data-nc="${s.index - 1}">只要 NC</button></div></div>`;
   }
   box.innerHTML = h;
-  $$('.sheet svg', box).forEach(sv => { sv.style.cursor = 'zoom-in'; sv.onclick = () => { modal(`<h2>第 ${sv.dataset.sheet} 片</h2><div class="sheet">${sv.outerHTML}</div>`, true); const big = $('#mbox svg'); big.style.cursor = ''; big.onclick = null } });
+  $$('.sheet svg', box).forEach(sv => { sv.style.cursor = 'zoom-in'; sv.onclick = () => { modal(`<h2>第 ${sv.dataset.sheet} 片${(r.sheets[sv.dataset.sheet - 1] || {}).tlabel ? '　' + r.sheets[sv.dataset.sheet - 1].tlabel : ''}</h2><div class="sheet">${sv.outerHTML}</div>`, true); const big = $('#mbox svg'); big.style.cursor = ''; big.onclick = null } });
   $$('[data-sim]', box).forEach(b => b.onclick = () => simulate('mem', `${j.id}/${b.dataset.sim}`, r.sheets[+b.dataset.sim].file));
   $$('[data-dl]', box).forEach(b => b.onclick = () => download(+b.dataset.dl, true));
   $$('[data-nc]', box).forEach(b => b.onclick = () => download(+b.dataset.nc, false));
