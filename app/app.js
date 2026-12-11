@@ -125,9 +125,11 @@ function drawParts() {
     ${(p.ask || []).map(w => `<span class="pill w">❓ ${esc(w)}</span>`).join('')}${(p.warnings || []).map(w => `<span class="pill ${w.startsWith('ℹ') ? '' : 'w'}">${esc(w)}</span>`).join('')}</div>
     ${p.dxf ? `<button class="b sm" data-dx="${i}" title="點區域：保留／挖穿／挖槽">🎯 選區域</button>` : `<button class="b sm" data-v3="${i}" title="3D 看方向、選底面">🧊 方向</button>`}
     <label class="f" style="align-items:center">每套<input class="q" data-q="${i}" inputmode="numeric" value="${p.qty}"></label>
+    <label class="ck" title="排版時這個零件可以轉 90°"><input type="checkbox" data-rot="${i}" ${p.rot90 !== false ? 'checked' : ''}>轉 90°</label>
     <button class="b sm" data-rm="${i}" title="拿掉">✕</button></div>` }).join('') || '<p class="mut" style="margin:6px 2px 0">還沒有零件</p>';
   $$('[data-q]', box).forEach(e => e.oninput = () => { S.parts[+e.dataset.q].qty = Math.max(0, parseInt(e.value) || 0); setsRow() });
   $$('[data-rm]', box).forEach(e => e.onclick = () => { S.parts.splice(+e.dataset.rm, 1); drawParts() });
+  $$('[data-rot]', box).forEach(e => e.onchange = () => { S.parts[+e.dataset.rot].rot90 = e.checked });
   $$('[data-v3]', box).forEach(e => e.onclick = () => view3d(S.parts[+e.dataset.v3]));
   $$('[data-dx]', box).forEach(e => e.onclick = () => dxfEdit(S.parts[+e.dataset.dx].fid));
   setsRow();
@@ -146,7 +148,7 @@ async function runJob(extra) {
   if (!(sheet.L > 0 && sheet.W > 0)) { needMark(); return toast('板材的長、寬要填') }
   const trim = { mode: S.trim };
   if (S.trim === 'manual') trim.paths = S.draw;
-  const body = { parts: S.parts.map(p => ({ id: p.id, qty: p.qty })), sets: f.sets, sheet, tool: f.tool, mat: f.mat, mat_override: readMatSafe(),
+  const body = { parts: S.parts.map(p => ({ id: p.id, qty: p.qty, rot90: p.rot90 !== false })), sets: f.sets, sheet, tool: f.tool, mat: f.mat, mat_override: readMatSafe(),
     spacing: num(f.spacing), margin: num(f.margin), allow_rotate: f.rot, trim };
   Object.assign(body, extra || {});
   const m = $('#runMsg'); if (m) m.textContent = '計算中…';

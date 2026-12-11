@@ -450,7 +450,8 @@ class Regions:
                 segs = [self.seg2d(h) for h in cyc]
                 pts = loop_poly(segs, 6)
                 ar = poly_area(pts) if len(pts) >= 3 else 0.0
-                faces.append({'he': cyc, 'area': ar, 'poly': pts, 'segs': segs})
+                xs = [q[0] for q in pts] or [0]; ys = [q[1] for q in pts] or [0]
+                faces.append({'he': cyc, 'area': ar, 'poly': pts, 'segs': segs, 'bb': (min(xs), min(ys), max(xs), max(ys))})
         self.cycles = faces
         self.faces = [f for f in faces if f['area'] > 1e-6]
         self.outers = [f for f in faces if f['area'] < -1e-6]       # 每一群線的最外圈（順時針）
@@ -460,9 +461,6 @@ class Regions:
         self.he_face = {}
         for i, f in enumerate(self.faces):
             for h in f['he']: self.he_face[h] = i
-        for o in self.outers:
-            host = self.locate(o['poly'][0], exclude=set(self.he_face.get(h, -1) for h in []), skip_cycle=o)
-            for h in o['he']: self.he_face[h] = host
         # 一群一群相連的線（component）
         par = {}
         def fd(x):
@@ -471,6 +469,10 @@ class Regions:
         for u, v, _ in self.edges: par[fd(u)] = fd(v)
         comp = lambda cyc: fd(self.edges[cyc['he'][0][0]][0])
         for c in self.cycles: c['comp'] = comp(c)
+        self.gF = _Grid(self.faces); self.gO = _Grid(self.outers)
+        for o in self.outers:
+            host = self.locate(o['poly'][0], skip_cycle=o)
+            for h in o['he']: self.he_face[h] = host
         # 圖框、標題欄 → 不算材料
         self.frames = self._find_frames()
         self.frame_note = ''
@@ -481,8 +483,8 @@ class Regions:
             tiny = 0.005 * abs(inner['area']); self.small = 0
             for o in self.outers:                                     # 框外面（標題欄、框邊的東西）也不要
                 if o['comp'] in self.frames: continue
-                if not point_in_poly(o['poly'][0], inner['poly']): self.ignored.add(o['comp'])
-                elif abs(o['area']) < tiny and not any(point_in_poly(o['poly'][0], x['poly']) for x in self.outers if x is not o and x['comp'] not in self.frames and abs(x['area']) >= tiny):
+                if not _pin(o['poly'][0], inner): self.ignored.add(o['comp'])
+                elif abs(o['area']) < tiny and not any(_pin(o['poly'][0], x) for x in self.outers if x is not o and x['comp'] not in self.frames and abs(x['area']) >= tiny):
                     self.ignored.add(o['comp']); self.small += 1       # 有圖框時，很小的圖形（文字、Logo）預設不要（在零件裡面的孔不算）
             self.frame_note = f'ℹ 圖框、標題欄已經忽略（{len(self.frames)} 層框）' + (f'，{self.small} 個很小的圖形（文字、Logo）也先不要，可以在「🎯 選區域」改' if self.small else '')
         else: self.ignored = set()
@@ -490,7 +492,7 @@ class Regions:
         outs = [o for o in self.outers if o['comp'] not in self.ignored]
         for f in self.faces:
             if f['comp'] in self.ignored: f['material'] = False; continue
-            cnt = sum(1 for o in outs if point_in_poly(f['pt'], o['poly']))
+            cnt = sum(1 for k in self.gO.near(f['pt']) if self.outers[k]['comp'] not in self.ignored and _pin(f['pt'], self.outers[k]))
             f['material'] = cnt % 2 == 1
         # 孔裡面的同心圖形（沉頭孔、螺牙符號畫兩圈）→ 也是孔，不是掉在孔裡的小零件
         def bbc(poly): xs = [p[0] for p in poly]; ys = [p[1] for p in poly]; return ((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, max(max(xs) - min(xs), max(ys) - min(ys)))
@@ -506,7 +508,7 @@ class Regions:
         # 工程圖（有圖框）：等角視圖、細長沒孔的側視圖 → 預設不要（主視圖留著）
         self.views = 0
         if self.frames:
-            roots = [o for o in outs if not any(x is not o and abs(x['area']) > abs(o['area']) and point_in_poly(o['poly'][0], x['poly']) for x in outs)]
+            roots = [o for o in outs if not any(x is not o and abs(x['area']) > abs(o['area']) and _pin(o['poly'][0], x) for x in outs)]
             def kind(o):
                 L = tot = 0.0
                 for h in o['he']:
@@ -516,7 +518,7 @@ class Regions:
                         if min(abs(ang - 30), abs(ang - 150)) < 3: L += ln
                 if tot and L / tot > 0.35: return 'iso'
                 xs = [q[0] for q in o['poly']]; ys = [q[1] for q in o['poly']]; w, hh = max(xs) - min(xs), max(ys) - min(ys)
-                holes = any(x is not o and point_in_poly(x['poly'][0], o['poly']) for x in outs)
+                holes = any(x is not o and _pin(x['poly'][0], o) for x in outs)
                 if min(w, hh) / max(w, hh, 1e-9) < 0.12 and not holes: return 'side'
                 return 'main'
             K = {id(o): kind(o) for o in roots}
@@ -541,7 +543,7 @@ class Regions:
             sz = max(ov[2] - ov[0], ov[3] - ov[1]); tol = 0.03 * sz
             hit = None
             for o, b in sorted(zip(rest, B), key=lambda x: x[0]['area']):      # 大的先
-                inside = [x for x in rest if x is not o and point_in_poly(x['poly'][0], o['poly'])]
+                inside = [x for x in rest if x is not o and _pin(x['poly'][0], o)]
                 if not inside: continue
                 full = all(abs(b[k] - ov[k]) <= tol for k in range(4))
                 if not full and len(inside) < 0.8 * (len(rest) - 1): continue      # 包住全部，或至少 80% 的圖形
@@ -550,21 +552,21 @@ class Regions:
                 cells = nfaces.get(o['comp'], 0) >= 4                            # 連著標題欄的格子
                 inner = prev is not None and w >= 0.8 * (prev[2] - prev[0]) and h >= 0.8 * (prev[3] - prev[1])
                 big = [x for x in inside if abs(x['area']) >= 0.03 * abs(o['area'])]
-                nested = any(point_in_poly(y['poly'][0], x['poly']) for x in big for y in inside if y is not x)   # 裡面有「自己也帶孔」的大圖形＝零件
+                nested = any(_pin(y['poly'][0], x) for x in big for y in inside if y is not x)   # 裡面有「自己也帶孔」的大圖形＝零件
                 if paper or cells or inner or nested: hit = (o, b); break
                 break
             if not hit: break
             o, b = hit; frames.append(o['comp']); prev = b
-            rest = [x for x in rest if x['comp'] != o['comp'] and point_in_poly(x['poly'][0], o['poly'])]
+            rest = [x for x in rest if x['comp'] != o['comp'] and _pin(x['poly'][0], o)]
         return set(frames)
 
-    def locate(self, p, exclude=(), skip_cycle=None):
+    def locate(self, p, skip_cycle=None):
         """點 p 落在哪個區域（最小的那個；外圈自己那群不算）."""
-        best = -1; ba = None
-        own = set(h[0] for h in skip_cycle['he']) if skip_cycle else set()
-        for i, f in enumerate(self.faces):
-            if own and own & set(h[0] for h in f['he']): continue
-            if point_in_poly(p, f['poly']) and (ba is None or f['area'] < ba): best, ba = i, f['area']
+        best = -1; ba = None; own = skip_cycle['comp'] if skip_cycle else None
+        for i in self.gF.near(p):
+            f = self.faces[i]
+            if f['comp'] == own: continue
+            if _pin(p, f) and (ba is None or f['area'] < ba): best, ba = i, f['area']
         return best
 
     def _inner_pt(self, f, size):
@@ -579,7 +581,7 @@ class Regions:
             a = s.a0 + s.sw / 2; th = math.atan2(math.cos(a), -math.sin(a)) if d == 0 else math.atan2(-math.cos(a), math.sin(a))
         for e in (min(0.05, L * 0.05, size * 0.01), 0.005, 0.0005):
             q = (m[0] - math.sin(th) * e, m[1] + math.cos(th) * e)
-            if point_in_poly(q, f['poly']): return q
+            if _pin(q, f): return q
         return m
 
     def seg2d(self, h):
@@ -600,6 +602,28 @@ def _paper(w, h):
         for W, H in PAPERS:
             if abs(w - W * s) <= 0.04 * W * s and abs(h - H * s) <= 0.04 * H * s: return True
     return False
+
+
+class _Grid:
+    """格子索引：找「外框蓋到這個點」的圈，不用每次全部比."""
+    def __init__(self, items, n=48):
+        bbs = [c['bb'] for c in items] or [(0, 0, 1, 1)]
+        self.x0 = min(b[0] for b in bbs); self.y0 = min(b[1] for b in bbs)
+        self.cs = max(max(b[2] for b in bbs) - self.x0, max(b[3] for b in bbs) - self.y0, 1e-6) / n
+        self.cells = {}
+        for i, b in enumerate(c['bb'] for c in items):
+            for gx in range(int((b[0] - self.x0) / self.cs), int((b[2] - self.x0) / self.cs) + 1):
+                for gy in range(int((b[1] - self.y0) / self.cs), int((b[3] - self.y0) / self.cs) + 1):
+                    self.cells.setdefault((gx, gy), []).append(i)
+
+    def near(self, p):
+        return self.cells.get((int((p[0] - self.x0) / self.cs), int((p[1] - self.y0) / self.cs)), ())
+
+
+def _pin(p, c):
+    """點在不在這一圈裡（先用外框快篩）."""
+    b = c['bb']
+    return b[0] <= p[0] <= b[2] and b[1] <= p[1] <= b[3] and point_in_poly(p, c['poly'])
 
 
 def _sub(a, b): return (a[0] - b[0], a[1] - b[1])

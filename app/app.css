@@ -78,3 +78,5 @@ code{background:#ffffff10;padding:1px 5px;border-radius:5px}
   .part svg{width:64px;height:48px}
   button.b{padding:9px 12px}
 }
+
+.ck{display:inline-flex;align-items:center;gap:5px;font-size:13px;color:var(--sub);cursor:pointer;white-space:nowrap}

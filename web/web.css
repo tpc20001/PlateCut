@@ -22,7 +22,6 @@ html,body{height:auto;min-height:100%}
 .qty{display:inline-flex;align-items:center;border:1px solid var(--bd2);border-radius:9px;overflow:hidden}
 .qty button{background:var(--btn);border:0;color:var(--tx);width:30px;height:34px;font-size:16px;cursor:pointer}
 .qty input{width:56px;border:0;border-radius:0;text-align:center;padding:6px 2px}
-.ck{display:inline-flex;align-items:center;gap:5px;font-size:13px;color:var(--sub);cursor:pointer}
 .sgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:10px;align-items:end}
 .sgrid input,.sgrid select{width:100%}
 .sgrid .lkrow{display:flex;gap:6px;align-items:flex-end}
