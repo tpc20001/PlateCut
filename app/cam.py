@@ -156,21 +156,37 @@ def nest(parts, sheet, st):
             pl = [(p['id'], M + x, M + y, r) for x, y, r in best[:left]]
             sheets.append({'placements': pl}); left -= len(pl)
         return sheets, 0
-    plain = _maxrects([dict(p, pair=None) for p in parts], UW, UH, M, S, rot_ok)
+    plain = _maxrects_best([dict(p, pair=None) for p in parts], UW, UH, M, S, rot_ok)
     if not any(p.get('pair') for p in parts): return plain
     units = []
     for p in parts:
         if p.get('pair') and p['qty'] >= 2: units += [dict(p, qty=p['qty'] // 2), dict(p, pair=None, qty=p['qty'] % 2)]
         else: units.append(dict(p, pair=None))
-    paired = _maxrects([u for u in units if u['qty'] > 0], UW, UH, M, S, rot_ok)
+    paired = _maxrects_best([u for u in units if u['qty'] > 0], UW, UH, M, S, rot_ok)
     key = lambda r: (len(r[0]) + (1000 if r[1] else 0), -len(r[0][0]['placements']) if r[0] else 0)
     return paired if key(paired) < key(plain) else plain
 
 
-def _maxrects(parts, UW, UH, M, S, rot_ok):
+SORTS = {'長邊': lambda p: (-max(*_unit_wh(p, False)), -_unit_wh(p, False)[0] * _unit_wh(p, False)[1]),
+         '面積': lambda p: (-_unit_wh(p, False)[0] * _unit_wh(p, False)[1], -max(*_unit_wh(p, False))),
+         '高度': lambda p: (-min(*_unit_wh(p, False)), -max(*_unit_wh(p, False)))}
+
+
+def _maxrects_best(parts, UW, UH, M, S, rot_ok):
+    """多種排序 × 放法都試，挑：排不下最少 → 片數最少 → 最後一片最少（前面的放最滿）."""
+    best = None
+    for sk in SORTS:
+        for rule in ('bl', 'bssf'):
+            r = _maxrects(parts, UW, UH, M, S, rot_ok, sk, rule)
+            key = (r[1], len(r[0]), len(r[0][-1]['placements']) if r[0] else 0)
+            if best is None or key < best[0]: best = (key, r)
+    return best[1]
+
+
+def _maxrects(parts, UW, UH, M, S, rot_ok, sort='長邊', rule='bl'):
     items = []
     for p in parts: items += [p] * p['qty']
-    items.sort(key=lambda p: -max(*_unit_wh(p, False)) * 1000 - _unit_wh(p, False)[0] * _unit_wh(p, False)[1])
+    items.sort(key=SORTS[sort])
     sheets = []; left = items; unfit = 0
     while left:
         free = [(0.0, 0.0, UW, UH)]; pl = []; rest = []
@@ -181,7 +197,7 @@ def _maxrects(parts, UW, UH, M, S, rot_ok):
                 w += S; h += S
                 for fx, fy, fw, fh in free:
                     if w <= fw + 1e-6 and h <= fh + 1e-6:
-                        sc = (fy + h, fx, min(fw - w, fh - h))      # 先低、再左（從左下角排起）
+                        sc = (fy + h, fx, min(fw - w, fh - h)) if rule == 'bl' else (min(fw - w, fh - h), max(fw - w, fh - h), fy, fx)   # bl：先低再左；bssf：最貼合
                         if best is None or sc < best[0]: best = (sc, fx, fy, w, h, rot)
             if best is None: rest.append(p); continue
             _, x, y, w, h, rot = best
