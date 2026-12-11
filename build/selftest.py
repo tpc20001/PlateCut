@@ -81,6 +81,11 @@ try:
         R = dxf2d.load((TESTS / 'dxf' / fn).read_bytes()); ps = dxf2d.build(R, dxf2d.default_status(R), 'X')
         got = [(round(q.bbox[2] - q.bbox[0]), round(q.bbox[3] - q.bbox[1]), len(q.through) - 1) for q in ps]
         check(f'DXF 工程圖 {fn}', got == [(ew, eh, eholes)], got)
+    sys.path.insert(0, str(TESTS)); import dxf_entities
+    for nm, raw, want in dxf_entities.cases():
+        R = dxf2d.load(raw); ps = dxf2d.build(R, dxf2d.default_status(R), 'X')
+        got = [(round(q.bbox[0], 2), round(q.bbox[1], 2), round(q.bbox[2] - q.bbox[0], 2), round(q.bbox[3] - q.bbox[1], 2), len(q.through) - 1) for q in ps]
+        check(f'DXF 圖元：{nm}', got == want, got)
     # 伺服器
     import cfg as cfgmod, web
     root = tmp / 'root'; (root / 'Data').mkdir(parents=True)

@@ -356,11 +356,12 @@ class _Snap:
 class Regions:
     """edges：[(u, v, seg)]（seg 從 u 到 v）；faces：[{'he': [(edge, dir)], 'area', 'poly', 'pt'}]."""
 
-    def __init__(self, segs):
+    def __init__(self, segs, gap=GAP):
+        self.gap = gap
         self.warn = []
         n = len(segs)
         # 1) 端點小縫隙：端點靠得很近的先合在一起
-        sn = _Snap(GAP)
+        sn = _Snap(gap)
         for s in segs: sn.id(s.p0); sn.id(s.p1)
         # 2) 交點
         cuts = [[0.0, 1.0] for _ in range(n)]
@@ -370,9 +371,9 @@ class Regions:
             bi = bbs[i]
             for j in order[ii + 1:]:
                 bj = bbs[j]
-                if bj[0] > bi[2] + GAP: break
-                if bj[1] > bi[3] + GAP or bj[3] < bi[1] - GAP: continue
-                for ta, tb in _isects(segs[i], segs[j], GAP):
+                if bj[0] > bi[2] + gap: break
+                if bj[1] > bi[3] + gap or bj[3] < bi[1] - gap: continue
+                for ta, tb in _isects(segs[i], segs[j], gap):
                     cuts[i].append(min(1.0, max(0.0, ta))); cuts[j].append(min(1.0, max(0.0, tb)))
         # 3) 切開、合併點
         sp = _Snap(TOL * 5); raw = []
@@ -382,8 +383,8 @@ class Regions:
                 if (t1 - t0) * s.length() <= TOL: continue
                 a, b = s.at(t0), s.at(t1)
                 # 端點貼到 GAP 合併後的位置
-                a = sn.pts[sn.id(a)] if math.hypot(*_sub(sn.pts[sn.id(a)], a)) <= GAP else a
-                b = sn.pts[sn.id(b)] if math.hypot(*_sub(sn.pts[sn.id(b)], b)) <= GAP else b
+                a = sn.pts[sn.id(a)] if math.hypot(*_sub(sn.pts[sn.id(a)], a)) <= gap else a
+                b = sn.pts[sn.id(b)] if math.hypot(*_sub(sn.pts[sn.id(b)], b)) <= gap else b
                 u, v = sp.id(a), sp.id(b)
                 if u == v: continue
                 sub = mk_line(a, b) if s.k == 'L' else mk_arc(s.c, s.r, s.a0 + s.sw * t0, s.sw * (t1 - t0))
@@ -656,6 +657,9 @@ def load(raw):
     segs = to_segs(prims)
     if not segs: raise ValueError('DXF 裡面沒有線、弧、圓')
     R = Regions(segs)
+    if R.open_lines:      # 有沒接起來的線：放寬到 0.1 再試，比較好就用（別的 CAD 轉出來常常差一點點）
+        R2 = Regions(segs, 0.1)
+        if len(R2.faces) > len(R.faces) or (len(R2.faces) == len(R.faces) and R2.open_lines < R.open_lines): R2.loose = True; R = R2
     if not R.faces: raise ValueError('找不到圍起來的區域（線有沒有接起來？）')
     R.conv = conv
     return R
@@ -710,6 +714,7 @@ def build(R, status, stem):
     if parts:
         if R.open_lines: parts[0].warnings.append(f'ℹ 有 {R.open_lines} 段沒圍起來的線（中心線、標註…），已經忽略')
         if getattr(R, 'conv', False): parts[0].warnings.append('ℹ DXF 單位不是 mm，已經換算成 mm')
+        if getattr(R, 'loose', False): parts[0].warnings.append('ℹ 有些線頭沒接好（差 0.1 以內），已經自動接起來')
         if getattr(R, 'frame_note', ''): parts[0].warnings.append(R.frame_note)
         if getattr(R, 'views', 0): parts[0].warnings.append(f'ℹ {R.views} 個其他視圖（側視圖、等角視圖）先不要，可以在「🎯 選區域」按「保留」加回來')
         if getattr(R, 'concentric', 0): parts[0].warnings.append(f'ℹ {R.concentric} 個孔裡面有同心圓（沉頭孔、螺牙符號），當成孔')
