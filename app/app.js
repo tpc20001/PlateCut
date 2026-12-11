@@ -167,6 +167,7 @@ function drawRes() {
     <div><small>刀具／材料</small>${esc(j.tool.id)} Ø${j.tool.dia}　${esc(j.mat_name)}<br><span class="mut">S${j.mat.rpm}　F${j.mat.feed}　下刀 ${j.mat.plunge}　每層 ≤ ${j.mat.step}</span></div></div>
     ${probs.map(p => `<div class="msg e">⛔ ${esc(p)}（檔名有 _CHECK，先不要上機）</div>`).join('')}
     ${r.warnings.map(w => `<div class="msg ${w.includes('ℹ') ? 'i' : 'w'}">${esc(w)}</div>`).join('')}
+    ${r.cap && r.sheets.length === 1 && tot < r.cap && S.parts.filter(p => p.qty > 0).length === 1 ? `<div class="msg i">💡 這片還能多放 ${r.cap - tot} 個 <button class="b sm" id="fillCap">改成 ${r.cap} 個</button></div>` : ''}
     ${r.suggest ? `<div class="msg i">💡 目前每層上限 ${j.mat.step} → 分 ${r.suggest.now_layers} 刀（每刀 ${r.suggest.now_each}）。改成 <b>${r.suggest.new_step}</b> → 只要 ${r.suggest.new_layers} 刀，切削時間少約 ${r.suggest.saving_pct}%（每層變深，建議進給降到約 ${r.suggest.feed_hint}）。
       <button class="b sm" id="sugGo">改用 ${r.suggest.new_step} 重算</button></div>` : ''}
     ${!probs.length && r.sheets.length ? '<div class="msg ok">✅ 檢查過：每一圈都有回到起點、圓弧都對、結尾 Z25／M5／M30、沒有中文和 G28</div>' : ''}</div>`;
@@ -182,6 +183,7 @@ function drawRes() {
       ${fileBtns('mem', `${j.id}/${s.index - 1}`)}</div>`;
   }
   box.innerHTML = h;
+  if ($('#fillCap')) $('#fillCap').onclick = () => { const p = S.parts.find(p => p.qty > 0); p.qty = Math.floor(r.cap / Math.max(1, S.form.sets || 1)); drawParts(); runJob() };
   if ($('#sugGo')) $('#sugGo').onclick = () => { const m = $('#m_step'); m.value = r.suggest.new_step; $('#m_feed').value = r.suggest.feed_hint; S.form.ov = { key: `${S.form.tool}|${S.form.mat}`, v: readMat() }; runJob() };
   bindFileBtns(box);
   $$('[data-draw]').forEach(b => b.onclick = () => { const k = b.dataset.draw; S.draw[k] = []; S.drawing = k; drawRes(); toast('在排版圖上點：從板子外面開始') });

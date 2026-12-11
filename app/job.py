@@ -71,6 +71,7 @@ def run(parts, sheet, tool, mat, st, sets=1, trim=None):
     elif not how:
         paired = {pid for s in sheets for pid, x, y, rot in s['placements'] if geom.rot_deg(rot) in (180, 270)}
         for pid in sorted(paired): out['warnings'].append(f'ℹ {preps[pid]["name"]}：兩個一組互扣（一顆轉 180°）')
+    out['cap'] = sheets[0].get('cap') if sheets and len(use) == 1 else None
     out['how'] = how; out['spacing'] = f"{st['spacing']:g}／{st['margin']:g}"
     out['total_time_s'] = sum(s['stats']['time_s'] for s in out['sheets'])
     out['suggest'] = cam.suggest_step(round(T + st['overcut'], 4), mat['step'], mat['feed'])

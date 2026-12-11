@@ -232,7 +232,8 @@ function drawRes() {
   let h = `<div class="card"><div class="sum"><div><small>板材</small><b>${r.sheets.length}</b> 片</div><div><small>零件</small><b>${total}</b> 個</div><div><small>總時間</small><b>${fmtT(r.total_time_s)}</b></div>
       ${r.sheets.length > 1 ? '<span style="flex:1"></span><button class="b acc" id="dlAll">⬇ 全部下載（NC＋JPG）</button>' : ''}</div>
     ${r.unfit ? `<div class="msg w">⚠ 有 ${r.unfit} 個零件比板子還大，放不下</div>` : ''}
-    ${r.warnings.map(w => `<div class="msg ${w.startsWith('⛔') ? 'e' : /：?ℹ/.test(w) ? 'i' : 'w'}">${esc(w)}</div>`).join('')}${r.suggest ? `<div class="msg i">💡 ${esc(r.suggest)}</div>` : ''}
+    ${r.cap && r.sheets.length === 1 && total < r.cap ? `<div class="msg i">💡 這片還能多放 ${r.cap - total} 個 <button class="b sm" id="fillCap">改成 ${r.cap} 個</button></div>` : ''}
+    ${r.warnings.map(w => `<div class="msg ${w.startsWith('⛔') ? 'e' : /：?ℹ/.test(w) ? 'i' : 'w'}">${esc(w)}</div>`).join('')}${r.suggest ? `<div class="msg i">💡 每層上限 ${j.mat.step} → 分 ${r.suggest.now_layers} 刀（每刀 ${r.suggest.now_each}）。改成 <b>${r.suggest.new_step}</b> → 只要 ${r.suggest.new_layers} 刀，切削時間少約 ${r.suggest.saving_pct}%（每層變深，建議進給降到約 ${r.suggest.feed_hint}）。 <button class="b sm" id="sugGo">改用 ${r.suggest.new_step} 重算</button></div>` : ''}
     ${probs.map(p => `<div class="msg e">❌ ${esc(p)}（檔名加了 _CHECK，先不要上機）</div>`).join('')}
     ${!probs.length && r.sheets.length ? '<div class="msg ok">✅ 檢查過：每一圈都有回到起點、圓弧都對、結尾 Z25／M5／M30、沒有中文和 G28</div>' : ''}
     <div class="tips">上機：校平台面後，零點往上扣「板厚＋布膠 0.3」（2 mm 板扣 2.3）。空跑：刀夾著，零點再多扣 20。</div></div>`;
@@ -250,6 +251,9 @@ function drawRes() {
   $$('[data-dl]', box).forEach(b => b.onclick = () => download(+b.dataset.dl, true));
   $$('[data-nc]', box).forEach(b => b.onclick = () => download(+b.dataset.nc, false));
   if ($('#dlAll')) $('#dlAll').onclick = downloadAll;
+  if ($('#sugGo')) $('#sugGo').onclick = () => { S.form.matOv = Object.assign(S.form.matOv || {}, { step: r.suggest.new_step, feed: r.suggest.feed_hint }); drawSet(); schedule() };
+  if ($('#fillCap')) $('#fillCap').onclick = () => { const ok = S.parts.filter(p => !p.err && !p.busy && p.qty > 0); if (ok.length !== 1) return;
+    ok[0].qty = Math.floor(r.cap / Math.max(1, S.form.sets)); drawParts() };
 }
 
 /* ------------------------------------------------------------ 下載 */
