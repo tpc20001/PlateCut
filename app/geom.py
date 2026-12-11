@@ -129,6 +129,27 @@ def transform(loop, dx=0.0, dy=0.0, rot90=False):
     return out
 
 
+def exact_bbox(loops):
+    """精確外框：圓弧經過 0°／90°／180°／270° 的點也算進去（折線近似會小一點點）."""
+    xs, ys = [], []
+    for lp in loops:
+        for s in lp:
+            if s[0] == 'L':
+                xs += [s[1][0], s[2][0]]; ys += [s[1][1], s[2][1]]
+            elif s[0] == 'C':
+                c, r = s[1], s[2]; xs += [c[0] - r, c[0] + r]; ys += [c[1] - r, c[1] + r]
+            else:
+                p0, p1, c, ccw = s[1], s[2], s[3], s[4]; r = dist(p0, c)
+                xs += [p0[0], p1[0]]; ys += [p0[1], p1[1]]
+                a0 = ang(c, p0); sw = sweep(a0, ang(c, p1), ccw)
+                for q in range(4):
+                    a = q * math.pi / 2
+                    d = (a - a0) % (2 * math.pi) if ccw else (a0 - a) % (2 * math.pi)
+                    if d <= abs(sw) + 1e-12:
+                        xs.append(c[0] + r * math.cos(a)); ys.append(c[1] + r * math.sin(a))
+    return (min(xs), min(ys), max(xs), max(ys)) if xs else (0, 0, 0, 0)
+
+
 def rot_deg(rot):
     """擺放角度：True＝90、False／None＝0，其他照數字."""
     if rot is True: return 90

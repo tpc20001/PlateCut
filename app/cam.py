@@ -93,7 +93,8 @@ def prepare_part(part, tool_dia):
             elif not island: warns.append(f'口袋 {pk["depth"]}：太小，刀下不去（略過）')
         if any(not isl for _, isl in items):
             pockets.append({'depth': pk['depth'], 'loops': items})
-    return {'contour': holes + outers, 'pockets': pockets, 'warnings': warns, 'bbox': part['bbox']}
+    bb = geom.exact_bbox(part['through']) if part.get('through') else part['bbox']       # 精確外框（圓弧不會被算小）
+    return {'contour': holes + outers, 'pockets': pockets, 'warnings': warns, 'bbox': bb}
 
 
 def _nn_order(items):
@@ -159,7 +160,7 @@ def nest(parts, sheet, st):
             for unit in ([one, p] if p.get('pair') else [one]):
                 for urot in ((False, True) if rot_ok and p.get('rot', True) else (False,)):
                     uw, uh = _unit_wh(unit, urot); mem = _members(unit, urot)
-                    polys = [nest2.place_poly(p['pts'], r, mx, my) for mx, my, r in mem]
+                    polys = [nest2.place_poly(p['pts'], r, mx, my, p['w'], p['h']) for mx, my, r in mem]
                     try: L = nest2.lattice(polys, uw, uh, S)
                     except Exception: L = None
                     if not L: continue

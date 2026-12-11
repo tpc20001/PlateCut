@@ -19,7 +19,8 @@ def outline(part):
             a = abs(poly_area(pts))
             if best is None or a > best[0]: best = (a, pts)
     if not best: return None
-    bx0, by0 = part['bbox'][0], part['bbox'][1]
+    from geom import exact_bbox
+    bx0, by0, _, _ = exact_bbox(part['through'])          # 跟排版用的精確外框對齊
     return [(x - bx0, y - by0) for x, y in best[1]]
 
 
@@ -86,7 +87,8 @@ def min_dist(P, Q, limit):
     """兩個多邊形外框的最短距離（< limit 就提早回傳）；一個在另一個裡面＝0."""
     from step2d import point_in_poly
     if point_in_poly(P[0], Q) or point_in_poly(Q[0], P): return 0.0
-    bq = (min(x for x, _ in Q) - limit, min(y for _, y in Q) - limit, max(x for x, _ in Q) + limit, max(y for _, y in Q) + limit)
+    m = limit if limit > 0 else float('inf')           # limit＝0：全部都算（給驗算用）
+    bq = (min(x for x, _ in Q) - m, min(y for _, y in Q) - m, max(x for x, _ in Q) + m, max(y for _, y in Q) + m)
     best = float('inf'); nP, nQ = len(P), len(Q)
     for i in range(nP):
         a, b = P[i], P[(i + 1) % nP]
@@ -154,11 +156,14 @@ def _best_pair(pts, w, h, S, r=None):
 
 
 # ------------------------------------------------------------------ 錯位排列（lattice）：同一排用真的外形靠近、下一排可以錯開
-def place_poly(pts, rot, mx, my):
-    """零件外框轉 rot（0／90／180／270，繞原點），再把轉完的 bbox 左下角搬到 (mx, my)."""
+def place_poly(pts, rot, mx, my, w=None, h=None):
+    """零件外框轉 rot（0／90／180／270，繞原點），再把轉完的 bbox 左下角搬到 (mx, my).
+    有給 w、h（精確外框的寬高）就用外框對齊（跟排版一樣），沒給就用多邊形自己的範圍."""
     d = rot % 360
     R = {0: lambda x, y: (x, y), 90: lambda x, y: (-y, x), 180: lambda x, y: (-x, -y), 270: lambda x, y: (y, -x)}[d]
-    q = [R(x, y) for x, y in pts]; x0 = min(x for x, _ in q); y0 = min(y for _, y in q)
+    q = [R(x, y) for x, y in pts]
+    if w is not None: x0, y0 = {0: (0, 0), 90: (-h, 0), 180: (-w, -h), 270: (0, -w)}[d]
+    else: x0 = min(x for x, _ in q); y0 = min(y for _, y in q)
     return [(x - x0 + mx, y - y0 + my) for x, y in q]
 
 

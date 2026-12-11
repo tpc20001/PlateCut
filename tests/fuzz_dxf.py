@@ -13,7 +13,7 @@ for case in range(N):
     import resource as _r; print("case", case, _r.getrusage(_r.RUSAGE_SELF).ru_maxrss // 1024, flush=True) if "-v" in sys.argv else None
     try:
         ents = []
-        kind = random.choice(['rect', 'L', 'star', 'poly', 'slotplate', 'round'])
+        kind = random.choice(['rect', 'L', 'star', 'poly', 'slotplate', 'round', 'C', 'U', 'multi'])
         W, H = random.uniform(20, 120), random.uniform(15, 90)
         if kind == 'rect': ents.append(lw([(0, 0, 0), (W, 0, 0), (W, H, 0), (0, H, 0)]))
         elif kind == 'L': t = random.uniform(5, min(W, H) / 2); ents.append(lw([(0, 0, 0), (W, 0, 0), (W, t, 0), (t, t, 0), (t, H, 0), (0, H, 0)]))
@@ -22,6 +22,12 @@ for case in range(N):
             n = random.randint(3, 9); ang = sorted(random.uniform(0, 2 * math.pi) for _ in range(n)); rr = [random.uniform(0.5, 1) * W / 2 for _ in range(n)]
             ents.append(lw([(W / 2 + r * math.cos(a), W / 2 + r * math.sin(a), 0) for a, r in zip(ang, rr)])); H = W
         elif kind == 'slotplate': ents.append(lw([(0, 0, 0), (W, 0, 0), (W, H, random.choice([0, 0.3, -0.3])), (0, H, 0)]))
+        elif kind == 'C': t_ = random.uniform(4, min(W, H) / 3); ents.append(lw([(0, 0, 0), (W, 0, 0), (W, t_, 0), (t_, t_, 0), (t_, H - t_, 0), (W, H - t_, 0), (W, H, 0), (0, H, 0)]))
+        elif kind == 'U': t_ = random.uniform(4, W / 3); ents.append(lw([(0, 0, 0), (W, 0, 0), (W, H, 0), (W - t_, H, 0), (W - t_, t_, random.choice([0, 0.4])), (t_, t_, 0), (t_, H, 0), (0, H, 0)]))
+        elif kind == 'multi':
+            for k in range(random.randint(2, 4)):
+                x0 = k * 150; w_, h_ = random.uniform(15, 80), random.uniform(10, 60)
+                ents.append(lw([(x0, 0, 0), (x0 + w_, 0, 0), (x0 + w_, h_, random.choice([0, 0.5])), (x0, h_, 0)])); ents.append(circle((x0 + w_ / 2, h_ / 2), min(w_, h_) / 6))
         else: ents.append(circle((W / 2, W / 2), W / 2)); H = W
         # 孔、槽（在零件中間附近）
         for _ in range(random.randint(0, 3)):
@@ -46,8 +52,24 @@ for case in range(N):
         if '--save' in sys.argv: open(f'fz_{case}.dxf','wb').write(raw); open(f'fz_{case}.json','w').write(json.dumps({'status': st, 'job': job}))
         j = json.loads(engine.call('run', json.dumps(job)))
         if not j['ok']: fails.append((case, kind, 'run', j.get('message'), j.get('trace', '')[-300:])); continue
+        import nest2
+        spc = float((j['result'].get('spacing') or f"{job['spacing']}/").split('／')[0]) if j['result'].get('spacing') else job['spacing']
         for s in j['result']['sheets']:
             if s['stats']['problems']: fails.append((case, kind, 'nc', s['stats']['problems']))
+            if len(s['parts']) > 90: continue
+            P = []
+            for x in s['parts']:
+                pid = job['parts'][x['id']]['id'] if isinstance(x['id'], int) else x['id']
+                part_ = engine.S.parts[pid]; base = nest2.outline(part_); eb = __import__('geom').exact_bbox(part_['through'])
+                P.append(nest2.place_poly(base, 90 if x['rot'] is True else (x['rot'] or 0), x['x'], x['y'], eb[2] - eb[0], eb[3] - eb[1]))
+            B = [(min(a for a, _ in Q), min(b for _, b in Q), max(a for a, _ in Q), max(b for _, b in Q)) for Q in P]
+            L_, W_ = job['sheet']['L'], job['sheet']['W']
+            if any(b[0] < -1e-6 or b[1] < -1e-6 or b[2] > L_ + 1e-6 or b[3] > W_ + 1e-6 for b in B): fails.append((case, kind, 'out of sheet'))
+            for i in range(len(P)):
+                for k in range(i + 1, len(P)):
+                    if B[i][0] < B[k][2] + spc and B[k][0] < B[i][2] + spc and B[i][1] < B[k][3] + spc and B[k][1] < B[i][3] + spc:
+                        dd = nest2.min_dist(P[i], P[k], 0)
+                        if dd < spc - 1e-3: fails.append((case, kind, 'spacing', round(dd, 3), spc, j['result'].get('how'))); break
     except Exception as ex:
         fails.append((case, 'EXC', traceback.format_exc()[-500:]))
 print(f'seed {seed}: {N} cases, {len(fails)} fails, {time.time() - t0:.0f}s')

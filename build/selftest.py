@@ -100,7 +100,7 @@ try:
     for nm_, ent, want in (('平行四邊形', mklw([(0, 0, 0), (60, 0, 0), (80, 30, 0), (20, 30, 0)]), 96), ('三角形', mklw([(0, 0, 0), (60, 0, 0), (0, 40, 0)]), 144)):
         Rq = dxf2d.load(mkdxf([ent]).encode()); pq = dxf2d.build(Rq, dxf2d.default_status(Rq), 'Q')[0].to_json(); pq['qty'] = 999
         rq = job.run([pq], {'L': 600, 'W': 400, 'T': 2}, tool, mat, {'spacing': 3, 'margin': 3})['sheets'][0]
-        base = nest2.outline(pq); polys = [nest2.place_poly(base, x['rot'] or 0, x['x'], x['y']) for x in rq['parts']]
+        base = nest2.outline(pq); ebq = geom.exact_bbox(pq['through']); polys = [nest2.place_poly(base, x['rot'] or 0, x['x'], x['y'], ebq[2] - ebq[0], ebq[3] - ebq[1]) for x in rq['parts']]
         bbq = [(min(x for x, _ in A), min(y for _, y in A), max(x for x, _ in A), max(y for _, y in A)) for A in polys]
         near = [(i, k) for i in range(len(polys)) for k in range(i + 1, len(polys)) if bbq[i][0] < bbq[k][2] + 5 and bbq[k][0] < bbq[i][2] + 5 and bbq[i][1] < bbq[k][3] + 5 and bbq[k][1] < bbq[i][3] + 5]
         worst = min(nest2.min_dist(polys[i], polys[k], 0) for i, k in near)

@@ -560,7 +560,9 @@ class Regions:
                 cells = rect and nfaces.get(o['comp'], 0) >= 4 and big_face >= 0.6 * abs(o['area'])   # 連著標題欄的格子（中間的繪圖區要佔大部分）
                 inner = prev is not None and w >= 0.8 * (prev[2] - prev[0]) and h >= 0.8 * (prev[3] - prev[1])
                 big = [x for x in inside if abs(x['area']) >= 0.03 * abs(o['area'])]
-                nested = any(_pin(y['poly'][0], x) for x in big for y in inside if y is not x)   # 裡面有「自己也帶孔」的大圖形＝零件
+                def cc(c): b_ = c['bb']; return ((b_[0] + b_[2]) / 2, (b_[1] + b_[3]) / 2, max(b_[2] - b_[0], b_[3] - b_[1]))
+                def concentric(x, y): a_, b_ = cc(x), cc(y); return math.hypot(a_[0] - b_[0], a_[1] - b_[1]) <= 0.05 * a_[2]
+                nested = any(_pin(y['poly'][0], x) and not concentric(x, y) for x in big for y in inside if y is not x)   # 裡面有「自己也帶孔」的大圖形＝零件（同心的是沉頭孔，不算）
                 if paper or cells or inner or nested: hit = (o, b); break
                 break
             if not hit: break
