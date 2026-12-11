@@ -13,6 +13,8 @@ jobs:
         with: { python-version: '3.12' }
       - name: 計算核心測試（跟電腦版 NC 逐字比對）
         run: python tests/test_engine.py
+      - name: 隨機壓力測試（DXF → 排版 → NC → 檢查）
+        run: python tests/fuzz_dxf.py 1 80 && python tests/fuzz_dxf.py 2 80
       - name: 裝 Playwright
         run: pip install playwright && python -m playwright install --with-deps chromium
       - name: 網頁測試（本機 Python）

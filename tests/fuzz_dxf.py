@@ -31,7 +31,9 @@ for case in range(N):
         if random.random() < 0.3: ents.append(line((-5, H * 0.5), (W + 5, H * 0.5)))          # 穿過的線
         raw = dxf(ents).encode()
         r = json.loads(engine.call('load', json.dumps({'name': f'F{case}.dxf'}), raw))
-        if not r['ok']: fails.append((case, kind, 'load', r['message'])); continue
+        if not r['ok']:
+            if '--save' in sys.argv: open(f'fz_{case}.dxf', 'wb').write(raw)
+            fails.append((case, kind, 'load', r['message'])); continue
         fid = r['dxf']; v = json.loads(engine.call('dxf_view', json.dumps({'fid': fid})))
         st = [f['st'] for f in v['faces']]
         for i in range(len(st)):
@@ -51,3 +53,4 @@ for case in range(N):
 print(f'seed {seed}: {N} cases, {len(fails)} fails, {time.time() - t0:.0f}s')
 for f in fails[:8]: print(f)
 import resource; print('maxrss MB', resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024)
+sys.exit(1 if fails else 0)

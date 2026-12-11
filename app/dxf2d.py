@@ -550,7 +550,11 @@ class Regions:
                 if not full and len(inside) < 0.8 * (len(rest) - 1): continue      # 包住全部，或至少 80% 的圖形
                 w, h = b[2] - b[0], b[3] - b[1]
                 sg = [self.seg2d(hh) for hh in o['he']]
-                rect = all(s[0] == 'L' and (abs(s[1][0] - s[2][0]) < 1e-6 or abs(s[1][1] - s[2][1]) < 1e-6) for s in sg) and abs(o['area']) >= 0.98 * w * h   # 圖框＝水平／垂直直線圍成的長方形（被標題欄切成很多段也算）
+                per = lambda s: math.hypot(s[2][0] - s[1][0], s[2][1] - s[1][1])
+                tot = sum(per(s) for s in sg) or 1.0
+                axl = sum(per(s) for s in sg if s[0] == 'L' and (abs(s[1][0] - s[2][0]) <= 1e-3 * per(s) + 1e-6 or abs(s[1][1] - s[2][1]) <= 1e-3 * per(s) + 1e-6))   # 容許 0.06° 的誤差
+                if axl < 0.9 * tot: break                                 # 圖框：周長 90% 以上是水平／垂直的直線（星形、斜邊、圓弧外框都不是）
+                rect = axl >= 0.98 * tot and abs(o['area']) >= 0.98 * w * h   # 長方形（被標題欄切成很多段也算）
                 paper = rect and _paper(w, h)
                 big_face = max((f['area'] for f in self.faces if f['comp'] == o['comp']), default=0)
                 cells = rect and nfaces.get(o['comp'], 0) >= 4 and big_face >= 0.6 * abs(o['area'])   # 連著標題欄的格子（中間的繪圖區要佔大部分）
