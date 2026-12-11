@@ -140,16 +140,17 @@ def nest(parts, sheet, st):
     if len(parts) == 1:
         p = parts[0]; one = dict(p, pair=None)
         def fill(unit):
-            """格子排完，右邊、上面剩下的邊條再塞單顆（可以換方向）；兩種切法取多的."""
+            """格子排完，右邊、上面剩下的邊條再塞單顆（可以換方向）；兩種切法取多的 → (位置, 補了幾個)."""
             pos, (gw, gh) = _grid(unit, 0, 0, UW, UH, S, rot_ok)
-            if not pos: return pos
+            if not pos: return pos, 0
             a = _grid(one, gw, 0, UW - gw, UH, S, rot_ok)[0] + _grid(one, 0, gh, gw, UH - gh, S, rot_ok)[0]
             b = _grid(one, 0, gh, UW, UH - gh, S, rot_ok)[0] + _grid(one, gw, 0, UW - gw, gh, S, rot_ok)[0]
-            return pos + (a if len(a) >= len(b) else b)
-        best = fill(one)
+            ex = a if len(a) >= len(b) else b
+            return pos + ex, len(ex)
+        best, ex = fill(one); how = '格子' + ('＋邊條補空' if ex else '')
         if p.get('pair'):
-            pos = fill(p)
-            if len(pos) > len(best): best = pos
+            pos, ex = fill(p)
+            if len(pos) > len(best): best = pos; how = '兩個一組互扣' + ('＋邊條補空' if ex else '')
         if p.get('pts') and st.get('interlock', True):     # 錯位排列：同一排用真外形靠近、下一排錯開
             import nest2
             for unit in ([one, p] if p.get('pair') else [one]):
@@ -160,12 +161,12 @@ def nest(parts, sheet, st):
                     except Exception: L = None
                     if not L: continue
                     pos = [(ux + mx, uy + my, r) for ux, uy in nest2.lat_positions(L, uw, uh, UW - S, UH - S) for mx, my, r in mem]
-                    if len(pos) > len(best): best = pos
+                    if len(pos) > len(best): best = pos; how = ('兩個一組互扣＋' if unit.get('pair') else '') + '錯位排列'
         if not best: return [], total
         sheets = []; left = p['qty']
         while left > 0:
             pl = [(p['id'], M + x, M + y, r) for x, y, r in best[:left]]
-            sheets.append({'placements': pl}); left -= len(pl)
+            sheets.append({'placements': pl, 'how': how, 'cap': len(best)}); left -= len(pl)
         return sheets, 0
     plain = _maxrects_best([dict(p, pair=None) for p in parts], UW, UH, M, S, rot_ok)
     if not any(p.get('pair') for p in parts): return plain

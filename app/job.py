@@ -61,8 +61,13 @@ def run(parts, sheet, tool, mat, st, sets=1, trim=None):
         out['sheets'].append({'index': si + 1, 'nc': text, 'trim': tr, 'rects': [[round(v, 3) for v in r] for r in rects], 'stats': stt, 'parts': prev, 'count': len(sh['placements']),
                               'util': round(100 * area / (sheet['L'] * sheet['W']), 1),
                               'range': [round(min(xs), 3), round(min(ys), 3), round(max(xs), 3), round(max(ys), 3)] if xs else None})
-    paired = {pid for s in sheets for pid, x, y, rot in s['placements'] if geom.rot_deg(rot) in (180, 270)}
-    for pid in sorted(paired): out['warnings'].append(f'ℹ {preps[pid]["name"]}：兩個一組互扣（一顆轉 180°），一片放得比較多')
+    how = sheets[0].get('how') if sheets else None
+    if how and how != '格子':
+        out['warnings'].append(f'ℹ 排法：{how}（一片最多 {sheets[0]["cap"]} 個）' + ('，有的零件轉 180° 跟旁邊的扣在一起' if '互扣' in how else ''))
+    elif not how:
+        paired = {pid for s in sheets for pid, x, y, rot in s['placements'] if geom.rot_deg(rot) in (180, 270)}
+        for pid in sorted(paired): out['warnings'].append(f'ℹ {preps[pid]["name"]}：兩個一組互扣（一顆轉 180°）')
+    out['how'] = how
     out['total_time_s'] = sum(s['stats']['time_s'] for s in out['sheets'])
     out['suggest'] = cam.suggest_step(round(T + st['overcut'], 4), mat['step'], mat['feed'])
     return out
