@@ -19,6 +19,10 @@ def run(parts, sheet, tool, mat, st, sets=1, trim=None):
         st['spacing'] = round(tool['dia'] + 0.3, 2)
     elif st['spacing'] < tool['dia'] + 0.3:
         out['warnings'].append(f'零件間距 {st["spacing"]:g} 只比刀徑 {tool["dia"]:g} 大一點點，建議至少 {round(tool["dia"] + 0.3, 2):g}')
+    need = round(cam.OPEN_OVER + tool['dia'] + 0.1, 2)
+    if any(pk.get('open') for p in parts if int(p.get('qty', 1)) > 0 for pk in p.get('pockets') or []) and st['spacing'] < need:
+        out['warnings'].append(f'⛔ 有挖槽碰到外框（會往外切 {cam.OPEN_OVER:g}），零件間距 {st["spacing"]:g} 不夠 → 已經自動改成 {need:g}，才不會削到旁邊的零件')
+        st['spacing'] = need
     T = float(sheet['T'])
     use = []
     for i, p in enumerate(parts):
@@ -67,7 +71,7 @@ def run(parts, sheet, tool, mat, st, sets=1, trim=None):
     elif not how:
         paired = {pid for s in sheets for pid, x, y, rot in s['placements'] if geom.rot_deg(rot) in (180, 270)}
         for pid in sorted(paired): out['warnings'].append(f'ℹ {preps[pid]["name"]}：兩個一組互扣（一顆轉 180°）')
-    out['how'] = how
+    out['how'] = how; out['spacing'] = f"{st['spacing']:g}／{st['margin']:g}"
     out['total_time_s'] = sum(s['stats']['time_s'] for s in out['sheets'])
     out['suggest'] = cam.suggest_step(round(T + st['overcut'], 4), mat['step'], mat['feed'])
     return out

@@ -39,6 +39,7 @@ async function sheetJpg(idx) {
     const rows = [['檔名', s.saved || s.file, '', ''], ['X（長）', `${X.toFixed(2)} mm`, '板材', `${sh.L} × ${sh.W} × ${sh.T}`], ['Y（寬）', `${Y.toFixed(2)} mm`, '數量', `${s.count} 個`],
       ['Z（厚 T）', `${(+sh.T).toFixed(2)} mm`, '刀具／材料', `${r.tool.id} Ø${r.tool.dia}　${r.mat_name}`], ['裁板', s.trim ? s.trim.kind : '不裁', '轉速／進給／下刀', `S${m.rpm}　F${m.feed}　F${m.plunge}　每層≤${m.step}`],
       ['時間', fmtT(s.stats.time_s), '日期', new Date().toLocaleString()]];
+    if (r.result && r.result.how) rows.splice(5, 0, ['排法', r.result.how, '間距／離板邊', `${r.result.spacing != null ? r.result.spacing : ''}`]);
     const src = new XMLSerializer().serializeToString(svg).replace('<svg', `<svg xmlns="http://www.w3.org/2000/svg" width="${Wd}" height="${Hd}"`);
     const img = new Image(); await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(src) });
     const c = document.createElement('canvas'); c.width = Wd; c.height = top + Hd + 20 + rows.length * rowH + 20; const x = c.getContext('2d');
