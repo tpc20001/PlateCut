@@ -109,7 +109,7 @@ async function dxfEdit(fid) {
   const setVB = () => svg.setAttribute('viewBox', vb.map(v => v.toFixed(3)).join(' '));
   const zoomAt = (cx, cy, f) => { const r = svg.getBoundingClientRect(), k = vb[2] / r.width, px = vb[0] + (cx - r.left) * k, py = vb[1] + (cy - r.top) * (vb[3] / r.height);
     const nw = Math.min(W, Math.max(W / 40, vb[2] * f)), nh = nw * H / W; vb = [px - (px - vb[0]) * nw / vb[2], py - (py - vb[1]) * nh / vb[3], nw, nh]; setVB() };
-  svg.onwheel = e => { e.preventDefault(); zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 0.8 : 1.25) };
+  svg.onwheel = e => { e.preventDefault(); zoomAt(e.clientX, e.clientY, 1 / wheelK(e)) };
   svg.ondblclick = () => { vb = [0, 0, W, H]; setVB() };
   svg.onpointerdown = e => { pts.set(e.pointerId, [e.clientX, e.clientY]); moved = false; g0 = { vb: vb.slice(), pts: new Map(pts) } };
   svg.onpointermove = e => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, [e.clientX, e.clientY]); const r = svg.getBoundingClientRect(), k = vb[2] / r.width;
@@ -207,7 +207,7 @@ async function simulate(box, name, title = name) {
     else { yaw = drag.yaw + (e.clientX - drag.x) * 0.008; pitch = Math.min(1.45, Math.max(0, drag.pitch + (e.clientY - drag.y) * 0.006)) }
     render3(tNow) };
   cv.onpointerup = cv.onpointercancel = e => { pts.delete(e.pointerId); if (!pts.size) drag = null };
-  cv.onwheel = e => { if (!v3) return; e.preventDefault(); zoom = Math.min(8, Math.max(.3, zoom * (e.deltaY < 0 ? 1.15 : 0.87))); render3(tNow) };
+  cv.onwheel = e => { if (!v3) return; e.preventDefault(); zoom = Math.min(8, Math.max(.3, zoom * wheelK(e))); render3(tNow) };
   $$('#vm button').forEach(b => b.onclick = () => { v3 = b.dataset.v === '3'; $$('#vm button').forEach(x => x.classList.toggle('on', x === b));
     $('#simTip').textContent = v3 ? `拖曳旋轉、滾輪／兩指縮放。深度放大 ${EZ.toFixed(0)} 倍顯示；藍→深藍＝越切越深，紅＝切穿。` : '顏色越深＝切越深；黑色＝切穿。拉桿可以拖、手機可以滑。';
     if (!v3) { stock(); img = null; drawn = 0 } draw(+tl.value) });
@@ -274,7 +274,7 @@ function view3d(p) {
     if (pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (S.pd) zoom = Math.max(.3, Math.min(6, zoom * d / S.pd)); S.pd = d; draw(); return }
     if (drag) { yaw = drag[2] + (e.clientX - drag[0]) * 0.01; pitch = Math.max(-1.5, Math.min(1.5, drag[3] + (e.clientY - drag[1]) * 0.01)); draw() } };
   cv.onpointerup = cv.onpointercancel = e => { pts.delete(e.pointerId); S.pd = 0; if (!pts.size) drag = null };
-  cv.onwheel = e => { e.preventDefault(); zoom = Math.max(.3, Math.min(6, zoom * (e.deltaY < 0 ? 1.12 : 0.89))); draw() };
+  cv.onwheel = e => { e.preventDefault(); zoom = Math.max(.3, Math.min(6, zoom * wheelK(e))); draw() };
   const re = async (axis, flip) => { const j = await PCX.orient(p.id, axis, flip); if (!j.ok) return toast('❌ ' + j.message);
     const i = S.parts.findIndex(x => x.id === p.id); j.part.qty = S.parts[i].qty; j.part.rot90 = S.parts[i].rot90; j.part.ask = []; S.parts[i] = j.part;
     for (const A of S.asm || []) { const k = A.parts.findIndex(x => x.id === p.id); if (k >= 0) { j.part.place = j.part.place || A.parts[k].place; A.parts[k] = j.part; if (A.sel[p.id]) A.sel[j.part.id] = A.sel[p.id] } }
@@ -393,13 +393,18 @@ function asmView(A, onOK) {
     if (pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pd) zoom = Math.max(.3, Math.min(8, zoom * d / pd)); pd = d; draw(); return }
     if (drag) { yaw = drag[2] + (e.clientX - drag[0]) * 0.01; pitch = Math.max(-1.5, Math.min(1.5, drag[3] + (e.clientY - drag[1]) * 0.01)); draw() } };
   cv.onpointerup = cv.onpointercancel = e => { pts.delete(e.pointerId); pd = 0; if (!pts.size) drag = null };
-  cv.onwheel = e => { e.preventDefault(); zoom = Math.max(.3, Math.min(8, zoom * (e.deltaY < 0 ? 1.12 : 0.89))); draw() };
+  cv.onwheel = e => { e.preventDefault(); zoom = Math.max(.3, Math.min(8, zoom * wheelK(e))); draw() };
   $('#aOK').onclick = () => { A.sets = sets(); closeModal(); onOK(A) };
   // 打開時自己爆炸一次（看得出有哪些零件），停在一半
   let t0 = null; const anim = ts => { if (!$('#c3') || solo >= 0) return; t0 = t0 || ts; const k = Math.min(1, (ts - t0) / 1400); ex = 0.5 * (1 - Math.pow(1 - k, 3)); $('#ex').value = ex * 100; draw(); if (k < 1) requestAnimationFrame(anim) };
   setTimeout(() => requestAnimationFrame(anim), 500);
 }
 
+/* 滾輪縮放倍率：滾一格約 8%；觸控板、高解析滑鼠一次送很多小格，照實際滾的量算，一次最多 12% */
+function wheelK(e) {
+  const d = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+  return Math.min(1.12, Math.max(1 / 1.12, Math.exp(-d * 0.0008)));
+}
 /* 排版圖：滾輪縮放（以游標為中心）、拖曳平移、兩指縮放、點兩下回原狀；有拖動就不算點擊 */
 /* 拖排版圖右上角的紅點：改這種板厚的板材大小，拖的時候顯示 X／Y（mm），放開後 onDone(T, L, W)；點兩下 onDone(T, null) */
 function sheetResize(svg, onDone) {
@@ -434,7 +439,7 @@ function svgNav(svg) {
   const set = () => svg.setAttribute('viewBox', v.map(x => x.toFixed(3)).join(' '));
   const at = (cx, cy) => { const r = svg.getBoundingClientRect(), s = Math.max(v[2] / r.width, v[3] / r.height), ox = (r.width - v[2] / s) / 2, oy = (r.height - v[3] / s) / 2; return [v[0] + (cx - r.left - ox) * s, v[1] + (cy - r.top - oy) * s, s] };
   const zoomAt = (cx, cy, k) => { const [x, y] = at(cx, cy); v = [x - (x - v[0]) * k, y - (y - v[1]) * k, v[2] * k, v[3] * k]; set() };
-  svg.addEventListener('wheel', e => { e.preventDefault(); zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 0.85 : 1 / 0.85) }, { passive: false });
+  svg.addEventListener('wheel', e => { e.preventDefault(); zoomAt(e.clientX, e.clientY, 1 / wheelK(e)) }, { passive: false });
   const pts = new Map(); let last = null, pd = 0;
   svg.addEventListener('pointerdown', e => { if (S.drawing === svg.dataset.sheet) return; pts.set(e.pointerId, [e.clientX, e.clientY]); last = [e.clientX, e.clientY]; svg._moved = 0; try { svg.setPointerCapture(e.pointerId) } catch (_) { } });
   svg.addEventListener('pointermove', e => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, [e.clientX, e.clientY]);

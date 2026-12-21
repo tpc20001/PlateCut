@@ -126,6 +126,12 @@ with sync_playwright() as p:
         vb0 = pg.eval_on_selector('.sheet svg', "e => e.getAttribute('viewBox')"); pg.click('[data-sv="range"]'); pg.wait_for_timeout(300)
         check(f'[{tag}] 排版圖：機台框／加工範圍切換', pg.eval_on_selector('.sheet svg', "e => e.dataset.mode") == 'range' and pg.eval_on_selector('.sheet svg', "e => e.getAttribute('viewBox')") != vb0)
         pg.click('[data-sv="frame"]'); pg.wait_for_timeout(300)
+        if W > 900:
+            vw = lambda: float(pg.eval_on_selector('#res .sheet svg', "e => e.getAttribute('viewBox')").split()[2])
+            pg.locator('#res .sheet svg').first.scroll_into_view_if_needed(); bb = pg.locator('#res .sheet svg').first.bounding_box(); pg.mouse.move(bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] / 2)
+            w0 = vw(); pg.mouse.wheel(0, -100); pg.wait_for_timeout(150); w1 = vw()
+            check(f'[{tag}] 滾輪滾一格只放大一點點', 0.85 < w1 / w0 < 0.97, (w0, w1))
+            pg.dblclick('#res .sheet svg'); pg.keyboard.press('Escape')
         tg0 = pg.eval_on_selector_all('.sheet', 'es => es.map(e => e.innerText.match(/板 ([\\d.]+×[\\d.]+)/) && e.innerText.match(/板 ([\\d.]+×[\\d.]+)/)[1])')
         h = pg.locator('.sheet .rh').first; bb = h.bounding_box(); pg.mouse.move(bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] / 2); pg.mouse.down()
         pg.mouse.move(bb['x'] - 60, bb['y'] + 40, steps=6); lab = pg.text_content('.sheet .rlab') if pg.locator('.sheet .rlab').count() else ''
