@@ -18,7 +18,7 @@ DEFAULTS = {
     'tools': DEFAULT_TOOLS, 'materials': DEFAULT_MATS, 'presets': DEFAULT_PRESETS,
     'last': {'tool': 'T223', 'mat': '電木', 'spacing': 3.0, 'margin': 3.0, 'allow_rotate': True, 'sets': 1},
     'cam': {'overcut': 0.1, 'clear_z': 8.0, 'end_z': 25.0, 'feed_plane': 2.0, 'air_feed': 1200.0, 'air_gap': 0.2,
-            'rapid': 5000.0, 'stepover': 0.5, 'small_hole_drill': False},
+            'rapid': 5000.0, 'stepover': 0.5, 'pocket': 'contour', 'small_hole_drill': False},
     'device': {'name': '', 'role': '出檔電腦', 'key': '', 'inbox': '', 'outdir': '', 'peers': [], 'autostart': False},
     'web': {'on': False, 'lan': False, 'port': 8481, 'pin_hash': '', 'pin_salt': '', 'tokens': []},
     'ui': {'theme': 'dark'},

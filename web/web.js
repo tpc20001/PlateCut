@@ -253,14 +253,14 @@ function drawRes() {
       return main.map(w => `<div class="msg ${w.startsWith('⛔') ? 'e' : /：?ℹ/.test(w) ? 'i' : 'w'}">${esc(w)}</div>`).join('') + (info.length ? `<details class="info"><summary class="mut">ℹ 其他提示（${info.length}）</summary>${info.map(w => `<div class="msg i">${esc(w)}</div>`).join('')}</details>` : '') })()}${r.suggest ? `<div class="msg i">💡 每層上限 ${j.mat.step} → 分 ${r.suggest.now_layers} 刀（每刀 ${r.suggest.now_each}）。改成 <b>${r.suggest.new_step}</b> → 只要 ${r.suggest.new_layers} 刀，切削時間少約 ${r.suggest.saving_pct}%（每層變深，建議進給降到約 ${r.suggest.feed_hint}）。 <button class="b sm" id="sugGo">改用 ${r.suggest.new_step} 重算</button></div>` : ''}
     ${probs.map(p => `<div class="msg e">❌ ${esc(p)}（檔名加了 _CHECK，先不要上機）</div>`).join('')}
     ${!probs.length && r.sheets.length ? '<div class="msg ok">✅ 檢查過：每一圈都有回到起點、圓弧都對、結尾 Z25／M5／M30、沒有中文和 G28</div>' : ''}
+    ${r.sheets.length > 1 ? `<div class="mut" style="font-size:12.5px;margin:8px 0 2px">全部加起來</div>${stepRows(r.sheets.flatMap(x => x.stats.steps))}` : ''}
     <div class="tips">上機：校平台面後，零點往上扣「板厚＋布膠 0.3」（2 mm 板扣 2.3）。空跑：刀夾著，零點再多扣 20。</div></div>`;
   h += r.sheets.length ? viewBar() + '<div class="sheets">' : '';
   for (const s of r.sheets) {
     h += `<div class="card sheet"><div class="row" style="justify-content:space-between"><h2 style="margin:0">第 ${s.index} 片${s.tlabel ? `　<span class="tg">${s.tlabel}</span>` : ''}${s.L ? `　<span class="mut" style="font-size:13px" title="拖排版圖右上角的紅點可以改">板 ${+s.L.toFixed(1)}×${+s.W.toFixed(1)}</span>` : ''}　<span class="mut" style="font-size:13px">${s.count} 個${s.trim ? `，✂ ${esc(s.trim.kind)}${s.trim.left ? `，剩 ${s.trim.left[0]} × ${s.trim.left[1]}` : ''}` : ''}</span></h2><span class="mut">⏱ ${fmtT(s.stats.time_s)}</span></div>
       <div style="margin:8px 0">${sheetSvg(s, j.sheet)}</div>
       <div class="mut" style="font-size:12.5px">📄 ${esc(s.file)}　刀路範圍 X ${s.range[0]}～${s.range[2]}、Y ${s.range[1]}～${s.range[3]}</div>
-      <details class="steps"><summary>步驟（${s.stats.steps.length}）</summary><table class="t"><tr><th>#</th><th>類型</th><th class="r">深度</th><th class="r">每次</th><th class="r">次數</th><th class="r">時間</th></tr>
-      ${s.stats.steps.map((t, i) => `<tr><td>${i + 1}</td><td>${{ pocket: '挖槽', contour: '外形', trim: '✂ 裁板' }[t.kind]}${t.count > 1 ? ` ×${t.count}` : ''}</td><td class="n">-${t.depth}</td><td class="n">${t.each}</td><td class="n">${t.layers}</td><td class="n">${fmtT(t.time)}</td></tr>`).join('')}</table></details>
+      ${stepRows(s.stats.steps)}
       <div class="dlrow"><button class="b" data-sim="${s.index - 1}">▶ 模擬</button><button class="b" data-er="${s.index - 1}">✏ 編輯範圍</button><button class="b acc" data-dl="${s.index - 1}">⬇ NC＋JPG</button><button class="b sm" data-nc="${s.index - 1}">只要 NC</button></div></div>`;
   }
   if (r.sheets.length) h += '</div>';

@@ -24,6 +24,13 @@ function bindViewBar(redraw) {
   $$('[data-sv]').forEach(b => b.onclick = () => { LS.set('sheetView', b.dataset.sv); redraw() });
   if ($('#svM')) $('#svM').onclick = () => { const [mx, my] = machine(); const t = prompt('機台大小 X × Y（mm）', `${mx} x ${my}`); if (!t) return; const n = t.split(/[^\d.]+/).map(Number).filter(v => v > 0); if (n.length >= 2) { LS.set('machine', [n[0], n[1]]); redraw() } };
 }
+/* 每一種深度一行：pocket -1.0 mm　8 刀　42 秒（kind+深度相同的合在一起，照加工順序） */
+function stepRows(steps) {
+  const m = new Map();
+  for (const t of steps || []) { const k = t.kind + '|' + t.depth; const o = m.get(k) || Object.assign({}, t, { time: 0, count: 0 }); o.time += t.time; o.count += t.count; m.set(k, o) }
+  const nm = { pocket: 'pocket', contour: 'contour', trim: '✂ trim' };
+  return `<div class="lv">${[...m.values()].map(t => `<div class="lvr ${t.kind}"><b>${nm[t.kind] || t.kind}</b><span class="n">-${(+t.depth).toFixed(2).replace(/0$/, '')} mm</span><span class="mut">${t.layers} 刀 × ${t.each}${t.count > 1 ? `　${t.count} 處` : ''}</span><span class="n tm">${fmtT(t.time)}</span></div>`).join('')}</div>`;
+}
 /* 槽：同深度合在一起 → 「-1 ×6、-2 ×3」 */
 function pkSum(ds) { const m = new Map(); for (const d of ds || []) m.set(d, (m.get(d) || 0) + 1); return [...m].sort((a, b) => a[0] - b[0]).map(([d, n]) => `-${d}${n > 1 ? ' ×' + n : ''}`).join('、') }
 function sheetSvg(s, sh, mode) {

@@ -16,7 +16,7 @@ from geom import (fit_arcs, dist, ang, sweep, seg_start, seg_end, seg_len, poly,
 
 DEFAULTS = {
     'overcut': 0.1, 'clear_z': 8.0, 'end_z': 25.0, 'feed_plane': 2.0, 'air_feed': 1200.0, 'air_gap': 0.2,
-    'rapid': 5000.0, 'margin': 3.0, 'spacing': 3.0, 'stepover': 0.5, 'allow_rotate': True,
+    'rapid': 5000.0, 'margin': 3.0, 'spacing': 3.0, 'stepover': 0.5, 'pocket': 'contour', 'allow_rotate': True,
 }
 
 
@@ -282,6 +282,51 @@ def pocket_raster(loops, step):
     return out, pls
 
 
+def _pt_seg_d(p, a, b):
+    dx, dy = b[0] - a[0], b[1] - a[1]; L2 = dx * dx + dy * dy
+    t = 0 if L2 < 1e-12 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2))
+    return math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy)
+
+
+def _poly_d(A, B):
+    """兩個點列之間最近的距離（取樣）."""
+    return min(min(_pt_seg_d(a, B[i], B[(i + 1) % len(B)]) for i in range(len(B))) for a in A[::max(1, len(A) // 60)])
+
+
+def pocket_rings(loops, step):
+    """口袋沿輪廓一圈一圈往內縮（每圈間距 step），碰到島（中間的孔、凸台）就停在它外面一圈.
+    回傳 (要切的圈：由內到外——島的那圈先、外圈從裡到外, 中間沒清到的地方補的來回掃線 or [])；多個外圈回傳 None（改用來回掃）."""
+    outer = [lp for lp, isl in loops if not isl]; isles = [lp for lp, isl in loops if isl]
+    if len(outer) != 1: return None
+    IP = [poly(lp, deg=6) for lp in isles]
+    rings = [outer[0]]
+    for _ in range(500):
+        cur = rings[-1]; a0 = area(cur)
+        if abs(a0) < 1e-4: break
+        nxt, _w = offset_left(cur, step if a0 > 0 else -step)
+        if not nxt: break
+        a1 = area(nxt)
+        if abs(a1) < 1e-4 or abs(a1) >= abs(a0) - 1e-6 or (a1 > 0) != (a0 > 0): break
+        P = poly(cur, deg=6); N = poly(nxt, deg=8)
+        if not all(inside(q, P) for q in N[::7]): break                    # 縮出去了（怪形狀）→ 停
+        if any(_poly_d(N, ip) < step * 0.6 or any(inside(q, N) is False for q in ip[:1]) for ip in IP): break   # 碰到島了 → 停
+        rings.append(nxt)
+    # 還有沒有切不到的地方（離所有圈、島 > step）：有就補來回掃
+    P = poly(rings[-1], deg=6); xs = [q[0] for q in P]; ys = [q[1] for q in P]; h = step / 2; core = []
+    edges = [(Q[i], Q[(i + 1) % len(Q)]) for Q in [P] + IP for i in range(len(Q))]
+    need = False; y = min(ys) + h / 2
+    while y < max(ys) and not need:
+        x = min(xs) + h / 2
+        while x < max(xs):
+            if inside((x, y), P) and not any(inside((x, y), ip) for ip in IP) and min(_pt_seg_d((x, y), a, b) for a, b in edges) > step * 1.02: need = True; break
+            x += h
+        y += h
+    if need:
+        rr = pocket_raster([(rings[-1], False)] + [(lp, True) for lp in isles], step)
+        core = rr[0] if rr else []
+    return isles + rings[::-1], core
+
+
 def _link_ok(p, q, pls):
     for pl in pls:
         m = len(pl)
@@ -297,7 +342,7 @@ class NCWriter:
         self.lines = []; self.n = 100
         self.x = self.y = None; self.z = None; self.g = None; self.f = None
         self.cut_len = 0.0; self.plunge_len = 0.0; self.air_len = 0.0; self.rapid_len = 0.0
-        self.loops_done = []; self.raster_plunges = 0
+        self.loops_done = []; self.raster_plunges = 0; self.ring_runs = 0
 
     def emit(self, s):
         self.lines.append(f'N{self.n} {s}'); self.n += 10
@@ -382,6 +427,26 @@ class NCWriter:
         f = self.mat['feed']
         for p in pts[1:]: self._mv('G1', x=p[0], y=p[1], f=f)
 
+    def cut_rings(self, rings, core, depth, prev_depth, pls):
+        """口袋沿輪廓：從中間下刀，一圈一圈往外，圈跟圈之間在底下直接走過去（不抬刀），最後一圈就是精修邊."""
+        f = self.mat['feed']; first = True
+        if core:
+            self.cut_lines(core, depth, prev_depth, pls + [poly(rings[0], deg=6)] if rings else pls); first = False
+        n = 0
+        for lp in rings:
+            cur = (self.x, self.y)
+            if not first:
+                k = min(range(len(lp)), key=lambda i: dist(seg_start(lp[i]), cur)) if lp[0][0] != 'C' else 0
+                lp = lp[k:] + lp[:k]
+            a = seg_start(lp[0])
+            if first: self.go_to(a, prev_depth, depth); first = False
+            elif dist(cur, a) > 1e-4:
+                if _link_ok(cur, a, pls): self._mv('G1', x=a[0], y=a[1], f=f)
+                else: self.retract(); self.go_to(a, prev_depth, depth); self.ring_runs += 1
+            self.cut_loop(lp); n += 1
+        self.retract(); self.ring_runs += 1
+        return n
+
     def cut_lines(self, pts_pairs, depth, prev_depth, pls):
         """口袋來回掃：能直接連就在底下連（不出界），不行就抬刀換位置."""
         f = self.mat['feed']; first = True
@@ -442,6 +507,14 @@ def make_nc(placed, thickness, tool, mat, st, trim=None):
             t0 = w_time(); lays = layers(pk['depth'], step)
             outer = [lp for lp, isl in pk['loops'] if not isl]
             if not outer: continue
+            rg = pocket_rings(pk['loops'], stepover) if st.get('pocket', 'contour') == 'contour' else None
+            if rg:                                        # 沿輪廓一圈一圈（從中間往外，不抬刀）
+                rings, core = rg; pls = [poly(lp, deg=6) for lp, _ in pk['loops']]; prev = 0.0
+                for d in lays:
+                    if not started: w.header(*(core[0][0] if core else seg_start(rings[0][0]))); started = True
+                    expected += w.cut_rings(rings, core, d, prev, pls); prev = d
+                stat('pocket', pk['depth'], lays, t0)
+                continue
             rast, pls = pocket_raster(pk['loops'], stepover)
             prev = 0.0
             for d in lays:
@@ -477,7 +550,7 @@ def make_nc(placed, thickness, tool, mat, st, trim=None):
     problems = []
     if ok_loops != expected or len(w.loops_done) != expected:
         problems.append(f'有 {expected - ok_loops} 圈沒有回到起點')
-    problems += check_nc(text, w.raster_plunges + (len(layers(depth_thr, step)) if trim and trim.get('path') else 0))
+    problems += check_nc(text, w.raster_plunges + w.ring_runs + (len(layers(depth_thr, step)) if trim and trim.get('path') else 0))
     tot = w_time()
     return text, {'time_s': round(tot), 'cut_len': round(w.cut_len), 'rapid_len': round(w.rapid_len), 'air_len': round(w.air_len),
                   'plunge_len': round(w.plunge_len), 'loops': expected, 'problems': problems,
