@@ -31,6 +31,15 @@ function stepRows(steps) {
   const nm = { pocket: 'pocket', contour: 'contour', trim: '✂ trim' };
   return `<div class="lv">${[...m.values()].map(t => `<div class="lvr ${t.kind}"><b>${nm[t.kind] || t.kind}</b><span class="n">-${(+t.depth).toFixed(2).replace(/0$/, '')} mm</span><span class="mut">${t.layers} 刀 × ${t.each}${t.count > 1 ? `　${t.count} 處` : ''}</span><span class="n tm">${fmtT(t.time)}</span></div>`).join('')}</div>`;
 }
+/* 挖槽方式（像 Mastercam 的選單，有小圖示） */
+const PK_MODES = [['offset', '平行環切', '由內往外'], ['offset_out', '平行環切', '由外往內'], ['zigzag', '雙向', ''], ['oneway', '單向', '']];
+function pkIcon(m) {
+  const g = { offset: '<rect x="3" y="3" width="22" height="22"/><rect x="7.5" y="7.5" width="13" height="13"/><rect x="12" y="12" width="4" height="4"/><path d="M14 14 L14 14" stroke-width="3"/>',
+    offset_out: '<rect x="3" y="3" width="22" height="22"/><rect x="7.5" y="7.5" width="13" height="13"/><rect x="12" y="12" width="4" height="4"/><path d="M3 3 l4 4" />',
+    zigzag: '<path d="M4 5 H24 V10 H4 V15 H24 V20 H4 V24 H24"/>', oneway: '<path d="M4 5 H24 M4 10 H24 M4 15 H24 M4 20 H24 M4 24 H24"/>' }[m];
+  return `<svg viewBox="0 0 28 28" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6">${g}</svg>`;
+}
+function pkPicker(cur) { return `<div class="pkm" id="fPk">${PK_MODES.map(([k, a, b]) => `<button data-pk="${k}" class="${(cur || 'offset') === k ? 'on' : ''}" title="${a}${b ? '（' + b + '）' : ''}">${pkIcon(k)}<span>${a}${b ? `<small>${b}</small>` : ''}</span></button>`).join('')}</div>` }
 /* 槽：同深度合在一起 → 「-1 ×6、-2 ×3」 */
 function pkSum(ds) { const m = new Map(); for (const d of ds || []) m.set(d, (m.get(d) || 0) + 1); return [...m].sort((a, b) => a[0] - b[0]).map(([d, n]) => `-${d}${n > 1 ? ' ×' + n : ''}`).join('、') }
 function sheetSvg(s, sh, mode) {

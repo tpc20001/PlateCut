@@ -100,6 +100,9 @@ with sync_playwright() as p:
         if SHOTS: pg.evaluate("(() => { const e = document.querySelector('#ex'); e.value = 0; e.dispatchEvent(new Event('input')) })()"); pg.wait_for_timeout(200); pg.mouse.move(300, 450); [pg.mouse.wheel(0, -300) for _ in range(6)]; pg.wait_for_timeout(200); pg.locator('#c3').screenshot(path=f'{SHOTS}/{tag}_demo_zoom.png')
         demo_n = pg.locator('[data-av]').count(); pg.click('#aOK'); pg.wait_for_timeout(300); pg.click('#goNC'); pg.wait_for_selector('.sheet .tg', timeout=120000); pg.wait_for_timeout(500)
         dres = pg.inner_text('#res')
+        pkn = pg.locator('#fPk button').count(); pg.click('#fPk [data-pk="zigzag"]'); pg.wait_for_timeout(200); st_ok = pg.locator('#res.stale').count() == 1
+        pg.click('#goNC'); pg.wait_for_timeout(4000); t_zz = pg.inner_text('#res'); pg.click('#fPk [data-pk="offset"]'); pg.click('#goNC'); pg.wait_for_timeout(4000)
+        check(f'[{tag}] 挖槽方式 4 種、換了要重算', pkn == 4 and st_ok and 'pocket' in t_zz, pkn)
         check(f'[{tag}] 🧪 測試檔：7 種零件、4／8 mm 分開排、沒有算不出來的', demo_n == 7 and '4 mm' in dres and '8 mm' in dres and '⚠' not in dres and '❌' not in dres, (demo_n, dres[:200]))
         if SHOTS: pg.screenshot(path=f'{SHOTS}/{tag}_demo.png', full_page=True)
         pg.click('[data-sim="0"]'); pg.wait_for_selector('#cv', timeout=30000); pg.click('#vm [data-v="3"]'); pg.wait_for_timeout(300)

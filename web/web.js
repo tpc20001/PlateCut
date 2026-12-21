@@ -2,7 +2,7 @@
 /* PlateCut 網頁版：檔案不離開這台裝置（全部在瀏覽器裡算）
    計算核心＝PlateCut 電腦版同一份 Python（Pyodide，worker.js）；共用視窗在 shared.js */
 const VER = window.PC_VERSION || 'dev';
-const PY_FILES = ['engine.py', 'core_api.py', 'cfg.py', 'step2d.py', 'dxf2d.py', 'geom.py', 'cam.py', 'job.py', 'sim.py', 'nest2.py'];
+const PY_FILES = ['engine.py', 'core_api.py', 'cfg.py', 'step2d.py', 'dxf2d.py', 'geom.py', 'cam.py', 'job.py', 'sim.py', 'nest2.py', 'pocket.py'];
 const S = { parts: [], files: [], asm: [], res: null, draw: {}, cfg: null, form: null, seq: 0, busy: false };
 
 /* ------------------------------------------------------------ 計算核心 */
@@ -81,7 +81,7 @@ function loadForm(d) {
   S.cfg = { tools: LS.get('tools', d.tools), materials: d.materials, presets: Object.assign({}, d.presets, LS.get('presets', {})), cam: d.cam };
   return f;
 }
-function saveForm() { const f = S.form; LS.set('form', { L: f.L, W: f.W, margin: f.margin, spacing: f.spacing, tool: f.tool, mat: f.mat, trim: f.trim, rot: f.rot }) }
+function saveForm() { const f = S.form; LS.set('form', { L: f.L, W: f.W, margin: f.margin, spacing: f.spacing, tool: f.tool, mat: f.mat, trim: f.trim, rot: f.rot, pocket: f.pocket }) }
 function curTool() { return S.cfg.tools.find(t => t.id === S.form.tool) || S.cfg.tools[0] }
 function curMat() { return Object.assign({}, S.cfg.presets[`${curTool().id}|${S.form.mat}`] || { rpm: 24000, feed: 600, plunge: 200, step: 0.5 }, S.form.matOv || {}) }
 
@@ -104,6 +104,7 @@ function drawSet() {
       ${[['rpm', '轉速 S'], ['feed', '進給 F'], ['plunge', '下刀 F'], ['step', '每層 ≤']].map(([k, n]) => `<label class="f">${n}<input id="m_${k}" class="lk" data-lg="m" readonly inputmode="decimal" value="${m[k]}"></label>`).join('')}
     </div>
     ${S.cfg.presets[`${tl.id}|${f.mat}`] ? '' : `<div class="msg w" style="margin-top:8px">這支刀＋${esc(f.mat)}還沒有參數：按 🔒 解鎖、填好，再按 💾 存成預設</div>`}
+    <div class="sec">挖槽方式</div>${pkPicker(f.pocket)}
     <div class="sec">裁板／旋轉</div>
     <div class="row"><button class="b acc${S.dirty || !S.res ? ' go' : ''}" id="goNC">⚙ 生成 NC</button><div class="seg" id="fTrim"><button data-t="none" class="${f.trim === 'none' ? 'on' : ''}">不裁</button><button data-t="auto" class="${f.trim !== 'none' ? 'on' : ''}">✂ L 形</button></div>
       <div class="seg" id="fRot"><button data-r="free" class="${f.rot !== '90' ? 'on' : ''}">⟳ 自由旋轉（盡量塞）</button><button data-r="90" class="${f.rot === '90' ? 'on' : ''}">只轉 90°</button></div></div>`;
@@ -116,6 +117,7 @@ function drawSet() {
   if ($('#savePre')) $('#savePre').onclick = () => { const m = curMat(); if (Object.values(m).some(v => !(v > 0))) return toast('參數要大於 0');
     const key = `${curTool().id}|${f.mat}`, mine = LS.get('presets', {}); mine[key] = m; LS.set('presets', mine); S.cfg.presets[key] = m; f.matOv = null; drawSet(); toast(`💾 ${key} 存成預設（這個瀏覽器）`) };
   $('#goNC').onclick = () => run();
+  $$('#fPk button').forEach(b => b.onclick = () => { f.pocket = b.dataset.pk; saveForm(); drawSet(); schedule() });
   $$('#fRot button').forEach(b => b.onclick = () => { f.rot = b.dataset.r; saveForm(); drawSet(); schedule() });
   $$('#fTrim button').forEach(b => b.onclick = () => { f.trim = b.dataset.t; saveForm(); drawSet(); schedule() });
   // 🔒 參數、板厚預設鎖住：按 🔒、右鍵、點兩下才解鎖
@@ -233,7 +235,7 @@ async function run() {
   const tl = curTool(); let sp = num(f.spacing);
   const my = ++runN, t0 = Date.now(); status('⏳ 排版、算刀路中…');
   const j = await ENG.call('run', { parts: ok.map(p => ({ id: p.id, qty: p.qty, rot90: true })), sheet: { L, W, T }, tool: tl.id, tools: S.cfg.tools, mat: curMat(), mat_name: f.mat,
-    cam: S.cfg.cam, spacing: isFinite(sp) ? sp : 3, margin: num(f.margin) || 0, sets: f.sets, free_rot: f.rot !== '90', tsize: f.tsize || {}, trim: { mode: f.trim === 'none' ? 'none' : 'auto' } });
+    cam: S.cfg.cam, spacing: isFinite(sp) ? sp : 3, margin: num(f.margin) || 0, sets: f.sets, free_rot: f.rot !== '90', tsize: f.tsize || {}, cam: { pocket: f.pocket || 'offset' }, trim: { mode: f.trim === 'none' ? 'none' : 'auto' } });
   if (my !== runN) return;
   if (!j.ok) { status(''); $('#res').innerHTML = `<div class="msg e">❌ ${esc(j.message)}</div>`; return }
   const first = !S.res; S.res = j; S.dirty = false; $('#res').classList.remove('stale'); const gb = $('#goNC'); if (gb) gb.classList.remove('go'); drawRes(); status(`✅ ${((Date.now() - t0) / 1000).toFixed(1)} 秒算好`);

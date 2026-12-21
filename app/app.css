@@ -109,3 +109,7 @@ details.ag summary{cursor:pointer;padding:6px 2px;list-style-position:inside}
 .lvr{display:grid;grid-template-columns:5.5em 5.5em 1fr auto;gap:8px;align-items:baseline;padding:4px 10px;border-radius:8px;background:#ffffff08}
 .lvr.pocket b{color:#43d9ff}.lvr.contour b{color:#ff8fb3}.lvr.trim b{color:#f0ad4e}
 .lvr .n{font-variant-numeric:tabular-nums}.lvr .tm{text-align:right;font-weight:600}
+.pkm{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}
+.pkm button{display:flex;align-items:center;gap:6px;padding:6px 10px;border-radius:10px;border:1px solid #ffffff1f;background:#ffffff08;color:inherit;cursor:pointer;font:inherit;font-size:13px}
+.pkm button svg{color:#43d9ff}.pkm button small{display:block;font-size:11px;opacity:.7}
+.pkm button.on{border-color:#e51e63;background:#e51e6322}

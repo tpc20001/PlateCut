@@ -54,7 +54,8 @@ function pWork() {
     <label class="f">長 X（mm）<input id="sL" inputmode="decimal" value="${esc(f.L)}" placeholder="例 300"></label>
     <label class="f">寬 Y（mm）<input id="sW" inputmode="decimal" value="${esc(f.W)}" placeholder="例 80"></label>
     <label class="f">厚（mm）<input id="sT" class="lk" data-lg="t" inputmode="decimal" value="${esc(f.T)}" placeholder="自動" ${f.T ? 'readonly' : ''}></label><button class="b sm lkb" data-lg="t" title="解鎖／鎖住板厚">${f.T ? '🔒' : '🔓'}</button>
-    <label class="ck"><input type="checkbox" id="sFree" ${f.free !== false ? 'checked' : ''}>⟳ 自由旋轉（盡量塞）</label>
+    <label class="ck"><input type="checkbox" id="sFree" ${f.free !== false ? 'checked' : ''}>⟳ 自由旋轉（盡量塞）</label></div>
+    <div class="sec">挖槽方式</div>${pkPicker(f.pocket)}<div class="row">
     <span class="mut" style="font-size:12.5px">零點：左下角；Z0＝零件頂面</span></div></div>
   <div class="card"><h2>🔧 刀具與材料</h2><div class="row">
     <label class="f">刀具<select id="tool">${tools.map(t => `<option value="${esc(t.id)}" ${t.id === f.tool ? 'selected' : ''}>${esc(t.id)} ${esc(t.name)}（Ø${t.dia}）</option>`).join('')}</select></label>
@@ -81,6 +82,7 @@ function pWork() {
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove('hot'); upload([...e.dataTransfer.files]) };
   for (const [id, k] of [['sL', 'L'], ['sW', 'W'], ['sT', 'T'], ['sp', 'spacing'], ['mg', 'margin']]) $('#' + id).oninput = e => { f[k] = e.target.value; needMark() };
   $('#sFree').onchange = e => { f.free = e.target.checked };
+  $$('#fPk button').forEach(b => b.onclick = () => { f.pocket = b.dataset.pk; $$('#fPk button').forEach(x => x.classList.toggle('on', x === b)) });
   $('#rot').onchange = e => f.rot = e.target.checked;
   $('#tool').onchange = e => { f.tool = e.target.value; f.ov = null; pWork() };
   $('#mat').onchange = e => { f.mat = e.target.value; f.ov = null; pWork() };
@@ -158,7 +160,7 @@ async function runJob(extra) {
   if (!(sheet.L > 0 && sheet.W > 0)) { needMark(); return toast('板材的長、寬要填') }
   const trim = { mode: S.trim };
   if (S.trim === 'manual') trim.paths = S.draw;
-  const body = { parts: S.parts.map(p => ({ id: p.id, qty: p.qty, rot90: true })), sets: f.sets, free_rot: f.free !== false, tsize: f.tsize || {}, sheet, tool: f.tool, mat: f.mat, mat_override: readMatSafe(),
+  const body = { parts: S.parts.map(p => ({ id: p.id, qty: p.qty, rot90: true })), sets: f.sets, free_rot: f.free !== false, tsize: f.tsize || {}, cam: { pocket: f.pocket || 'offset' }, sheet, tool: f.tool, mat: f.mat, mat_override: readMatSafe(),
     spacing: num(f.spacing), margin: num(f.margin), allow_rotate: f.rot, trim };
   Object.assign(body, extra || {});
   const m = $('#runMsg'); if (m) m.textContent = '計算中…';
