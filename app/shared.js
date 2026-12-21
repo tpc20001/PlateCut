@@ -186,11 +186,15 @@ async function simulate(box, name, title = name) {
     $('#info').textContent = `${fmtT(t)} / ${fmtT(T)}　X${px.toFixed(2)} Y${py.toFixed(2)} Z${pz.toFixed(2)}`;
   }
   // ---- 🧊 2.5D：拖曳旋轉、滾輪／兩指縮放；深度放大顯示
-  let v3 = false, yaw = -0.45, pitch = 0.8, zoom = 1, tNow = 0;
-  const SX = sh ? sh.L : X1, SY = sh ? sh.W : Y1, CX = (X0 + SX) / 2, CY = (Y0 + SY) / 2, SPAN = Math.max(SX - X0, SY - Y0, 1);
+  let v3 = false, yaw = -0.45, pitch = 0.8, zoom = 1, tNow = 0, panX = 0, panY = 0;
+  const SX = sh ? sh.L : X1, SY = sh ? sh.W : Y1, SPAN = Math.max(SX - X0, SY - Y0, 1);
+  // 一開始對準有切的地方（不是整片板子），零件小也看得清楚
+  const cm = M.filter(m => m[2] < 0), cxs = cm.length ? cm.map(m => m[0]) : [X0, SX], cys = cm.length ? cm.map(m => m[1]) : [Y0, SY];
+  const CX = (Math.min(...cxs) + Math.max(...cxs)) / 2, CY = (Math.min(...cys) + Math.max(...cys)) / 2;
+  const Z0 = Math.min(30, Math.max(1, SPAN / Math.max(1, Math.max(...cxs) - Math.min(...cxs), Math.max(...cys) - Math.min(...cys)) * 0.8)); zoom = Z0;
   const EZ = Math.max(1, SPAN * 0.04 / T0);
   function prj(x, y, z) { const a = x - CX, b = y - CY, xr = a * Math.cos(yaw) - b * Math.sin(yaw), yr = a * Math.sin(yaw) + b * Math.cos(yaw), kk = k * zoom * 0.9;
-    return [W / 2 + xr * kk, H / 2 - (yr * Math.cos(pitch) + z * EZ * Math.sin(pitch)) * kk] }
+    return [W / 2 + panX + xr * kk, H / 2 + panY - (yr * Math.cos(pitch) + z * EZ * Math.sin(pitch)) * kk] }
   function render3(t) {
     tNow = t; let n = M.findIndex(m => m[3] > t); if (n < 0) n = M.length;
     ctx.fillStyle = '#0b0f14'; ctx.fillRect(0, 0, W, H);
@@ -208,15 +212,19 @@ async function simulate(box, name, title = name) {
   }
   const draw = t => v3 ? render3(t) : render(t);
   let drag = null; const pts = new Map();
-  cv.onpointerdown = e => { if (!v3) return; cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); drag = { yaw, pitch, x: e.clientX, y: e.clientY, d: pts.size === 2 ? Math.hypot(...[...pts.values()].reduce((a, b) => [a[0] - b[0], a[1] - b[1]])) : 0, zoom } };
+  cv.oncontextmenu = e => { if (v3) e.preventDefault() };
+  cv.ondblclick = () => { if (!v3) return; yaw = -0.45; pitch = 0.8; zoom = Z0; panX = panY = 0; render3(tNow) };
+  cv.onpointerdown = e => { if (!v3) return; e.preventDefault(); cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); drag = { pan: e.button === 2 || e.button === 1 || e.shiftKey, px: panX, py: panY, yaw, pitch, x: e.clientX, y: e.clientY, d: pts.size === 2 ? Math.hypot(...[...pts.values()].reduce((a, b) => [a[0] - b[0], a[1] - b[1]])) : 0, zoom } };
   cv.onpointermove = e => { if (!v3 || !drag || !pts.has(e.pointerId)) return; pts.set(e.pointerId, [e.clientX, e.clientY]);
-    if (pts.size === 2) { const d = Math.hypot(...[...pts.values()].reduce((a, b) => [a[0] - b[0], a[1] - b[1]])); if (drag.d) zoom = Math.min(8, Math.max(.3, drag.zoom * d / drag.d)) }
-    else { yaw = drag.yaw + (e.clientX - drag.x) * 0.008; pitch = Math.min(1.45, Math.max(0, drag.pitch + (e.clientY - drag.y) * 0.006)) }
+    if (pts.size === 2) { const d = Math.hypot(...[...pts.values()].reduce((a, b) => [a[0] - b[0], a[1] - b[1]])); if (drag.d) zoom = Math.min(60, Math.max(.3, drag.zoom * d / drag.d)) }
+    else if (drag.pan) { const r = devicePixelRatio || 1; panX = drag.px + (e.clientX - drag.x) * r; panY = drag.py + (e.clientY - drag.y) * r }      // 右鍵（或中鍵、Shift）：平移
+    else { yaw = drag.yaw + (e.clientX - drag.x) * 0.008; pitch = Math.min(1.45, Math.max(0, drag.pitch + (e.clientY - drag.y) * 0.006)) }   // 左鍵：旋轉
     render3(tNow) };
   cv.onpointerup = cv.onpointercancel = e => { pts.delete(e.pointerId); if (!pts.size) drag = null };
-  cv.onwheel = e => { if (!v3) return; e.preventDefault(); zoom = Math.min(8, Math.max(.3, zoom * wheelK(e))); render3(tNow) };
+  cv.onwheel = e => { if (!v3) return; e.preventDefault(); const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1, mx = (e.clientX - r.left) * d - W / 2, my = (e.clientY - r.top) * d - H / 2;   // 以游標為中心縮放
+    const z1 = Math.min(60, Math.max(.3, zoom * wheelK(e))), f = z1 / zoom; panX = mx - (mx - panX) * f; panY = my - (my - panY) * f; zoom = z1; render3(tNow) };
   $$('#vm button').forEach(b => b.onclick = () => { v3 = b.dataset.v === '3'; $$('#vm button').forEach(x => x.classList.toggle('on', x === b));
-    $('#simTip').textContent = v3 ? `拖曳旋轉、滾輪／兩指縮放。深度放大 ${EZ.toFixed(0)} 倍顯示；藍→深藍＝越切越深，紅＝切穿。` : '顏色越深＝切越深；黑色＝切穿。拉桿可以拖、手機可以滑。';
+    $('#simTip').textContent = v3 ? `左鍵拖曳旋轉、右鍵拖曳平移、滾輪縮放（手機：兩指縮放），點兩下回原狀。深度放大 ${EZ.toFixed(0)} 倍顯示；藍→深藍＝越切越深，紅＝切穿。` : '顏色越深＝切越深；黑色＝切穿。拉桿可以拖、手機可以滑。';
     if (!v3) { stock(); img = null; drawn = 0 } draw(+tl.value) });
   size(); stock(); render(0);
   let playing = false, spd = 40, lastTs = 0, raf = 0;
@@ -237,7 +245,7 @@ function view3d(p) {
    <div class="row" style="margin-top:10px"><button class="b" id="flip">🔄 翻面（換另一面朝下）</button>
    ${p.axes > 1 ? `<button class="b" id="axis">↪ 換板厚方向（${(p.axis || 0) + 1}／${p.axes}）</button>` : ''}
    <button class="b acc" id="ok3">✔ 就是這樣</button><span class="mut" style="font-size:12.5px">拖曳旋轉、滾輪／兩指縮放。灰色地板＝機台，貼著地板的是底面；藍色＝口袋（從上面挖）。</span></div>`, true);
-  const cv = $('#c3'), ctx = cv.getContext('2d');
+  let cv = $('#c3'); const ctx = cv.getContext('2d');
   let yaw = -0.6, pitch = 0.6, zoom = 1;
   const [x0, y0, x1, y1] = p.bbox, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, R = Math.hypot(x1 - x0, y1 - y0) / 2 || 10, T = p.thickness;
   // 面：上（z=0）、底（z=-T）、側面、口袋底
@@ -276,7 +284,9 @@ function view3d(p) {
   }
   draw();
   let drag = null, pts = new Map();
-  cv.onpointerdown = e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); drag = [e.clientX, e.clientY, yaw, pitch] };
+  cv.oncontextmenu = e => e.preventDefault();
+  cv.ondblclick = () => { apx = apy = 0; zoom = 1; yaw = -0.7; pitch = 0.55; draw() };
+  cv.onpointerdown = e => { e.preventDefault(); cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); drag = [e.clientX, e.clientY, yaw, pitch, e.button === 2 || e.button === 1 || e.shiftKey, apx, apy] };
   cv.onpointermove = e => { if (!pts.has(e.pointerId)) return; const prev = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
     if (pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (S.pd) zoom = Math.max(.3, Math.min(6, zoom * d / S.pd)); S.pd = d; draw(); return }
     if (drag) { yaw = drag[2] + (e.clientX - drag[0]) * 0.01; pitch = Math.max(-1.5, Math.min(1.5, drag[3] + (e.clientY - drag[1]) * 0.01)); draw() } };
@@ -292,6 +302,43 @@ function view3d(p) {
 }
 
 
+/* 平面多邊形（外圈＋孔）切三角形：孔先接到外圈（橋），再剪耳朵。回傳 [i,j,k,...]，索引對應 loops 依序攤平的點 */
+function triCap(loops) {
+  const V = [], L = [];
+  const ar = pl => { let a = 0; for (let i = 0; i < pl.length; i++) { const p = pl[i], q = pl[(i + 1) % pl.length]; a += p[0] * q[1] - q[0] * p[1] } return a / 2 };
+  for (const pl of loops) { const idx = []; for (const p of pl) { idx.push(V.length); V.push(p) } L.push(idx) }
+  if (!L.length) return [];
+  let oi = 0; L.forEach((l, i) => { if (Math.abs(ar(l.map(k => V[k]))) > Math.abs(ar(L[oi].map(k => V[k])))) oi = i });
+  let poly = L[oi].slice(); if (ar(poly.map(k => V[k])) < 0) poly.reverse();
+  const holes = L.filter((_, i) => i !== oi).map(h => ar(h.map(k => V[k])) > 0 ? h.slice().reverse() : h.slice()).filter(h => h.length >= 3);
+  holes.sort((a, b) => Math.max(...b.map(k => V[k][0])) - Math.max(...a.map(k => V[k][0])));
+  const cr = (a, b, c) => (V[b][0] - V[a][0]) * (V[c][1] - V[a][1]) - (V[b][1] - V[a][1]) * (V[c][0] - V[a][0]);
+  const inTri = (p, a, b, c) => { const d1 = (V[b][0] - V[a][0]) * (p[1] - V[a][1]) - (V[b][1] - V[a][1]) * (p[0] - V[a][0]), d2 = (V[c][0] - V[b][0]) * (p[1] - V[b][1]) - (V[c][1] - V[b][1]) * (p[0] - V[b][0]), d3 = (V[a][0] - V[c][0]) * (p[1] - V[c][1]) - (V[a][1] - V[c][1]) * (p[0] - V[c][0]); return d1 > 1e-9 && d2 > 1e-9 && d3 > 1e-9 };
+  for (const h of holes) {                          // 橋：孔最右邊的點往 +X 打一條線，接到外圈看得到的點
+    let mi = 0; h.forEach((k, i) => { if (V[k][0] > V[h[mi]][0]) mi = i }); const M = V[h[mi]];
+    let best = null, bx = Infinity;
+    for (let i = 0; i < poly.length; i++) { const a = V[poly[i]], b = V[poly[(i + 1) % poly.length]];
+      if ((a[1] > M[1]) !== (b[1] > M[1]) || a[1] === M[1] || b[1] === M[1]) { if (a[1] === b[1]) continue; const t = (M[1] - a[1]) / (b[1] - a[1]); if (t < 0 || t > 1) continue; const x = a[0] + t * (b[0] - a[0]); if (x >= M[0] - 1e-9 && x < bx) { bx = x; best = a[0] > b[0] ? i : (i + 1) % poly.length } } }
+    if (best === null) continue;
+    let pi = best; const I = [bx, M[1]], P = V[poly[pi]];
+    let ba = Infinity;                               // 三角形 M-I-P 裡有外圈的點擋住 → 換成角度最小的那個
+    for (let i = 0; i < poly.length; i++) { const q = V[poly[i]]; if (i === pi) continue;
+      const d1 = (I[0] - M[0]) * (q[1] - M[1]) - (I[1] - M[1]) * (q[0] - M[0]), d2 = (P[0] - I[0]) * (q[1] - I[1]) - (P[1] - I[1]) * (q[0] - I[0]), d3 = (M[0] - P[0]) * (q[1] - P[1]) - (M[1] - P[1]) * (q[0] - P[0]);
+      const inside = (d1 >= 0 && d2 >= 0 && d3 >= 0) || (d1 <= 0 && d2 <= 0 && d3 <= 0);
+      if (inside) { const a = Math.abs(Math.atan2(q[1] - M[1], q[0] - M[0])); if (a < ba) { ba = a; pi = i } } }
+    const hr = h.slice(mi).concat(h.slice(0, mi + 1));
+    poly = poly.slice(0, pi + 1).concat(hr, [poly[pi]], poly.slice(pi + 1));
+  }
+  const out = []; let n = poly.length, guard = 0, i = 0;
+  while (n > 3 && guard++ < 20000) {
+    const a = poly[(i + n - 1) % n], b = poly[i % n], c = poly[(i + 1) % n];
+    let ear = cr(a, b, c) > 1e-12;
+    if (ear) for (const k of poly) { if (k === a || k === b || k === c) continue; const q = V[k]; if ((q[0] === V[a][0] && q[1] === V[a][1]) || (q[0] === V[b][0] && q[1] === V[b][1]) || (q[0] === V[c][0] && q[1] === V[c][1])) continue; if (inTri(q, a, b, c)) { ear = false; break } }
+    if (ear || guard > 15000) { out.push(a, b, c); poly.splice(i % n, 1); n--; i = Math.max(0, (i % (n + 1)) - 1) } else i = (i + 1) % n;
+  }
+  if (n === 3) out.push(poly[0], poly[1], poly[2]);
+  return out;
+}
 /* ------------------------------------------------------------ 🧩 組合件：3D → 爆炸 → 攤平；零件清單（要不要、數量）→ 確定匯入左邊 */
 function asmIs(j) { return !j.dxf && j.parts.some(p => p.place && p.place.length) && (j.parts.length > 1 || j.parts.some(p => p.qty > 1)) }
 function asmView(A, onOK) {
@@ -308,15 +355,16 @@ function asmView(A, onOK) {
   modal(`<h2>🧩 ${esc(A.name)}</h2>
     <div class="asm"><div class="a3"><canvas class="sim" id="c3" style="height:min(56vh,520px)"></canvas>
       <div class="row" style="margin-top:8px;gap:10px"><span class="mut">組合</span><input type="range" id="ex" min="0" max="100" value="0" style="flex:1"><span class="mut">爆炸</span><span class="mut">攤平</span><button class="b sm" id="aBack" hidden>↩ 回組合件</button></div>
-      <div class="mut" style="font-size:12px">拖曳旋轉、滾輪／兩指縮放；點清單的零件會亮起來。</div></div>
+      <div class="mut" style="font-size:12px">左鍵拖曳旋轉、右鍵拖曳平移、滾輪縮放，點兩下回原狀；點清單的零件會亮起來。</div></div>
     <div class="al"><div class="row" style="justify-content:space-between;margin-bottom:6px;gap:6px;flex-wrap:wrap"><b>零件清單</b><span><button class="b sm" id="aOpen">全部展開</button> <button class="b sm" id="aFold">全部收合</button> <button class="b sm" id="aAll">全選</button> <button class="b sm" id="aNone">全不選</button></span></div>
       <div id="alist">${list()}</div>
       <div class="row afoot"><label class="f" style="align-items:center;gap:6px">套數<span class="qty"><button id="aSm">−</button><input id="aSets" inputmode="numeric" value="${Math.max(1, +((S.form || {}).sets) || 1)}"><button id="aSp">＋</button></span></label><span class="mut" id="aSum"></span><button class="b acc" id="aOK">✔ 確定（匯入左邊）</button></div></div></div>`, true);
-  const cv = $('#c3'), ctx = cv.getContext('2d');
+  let cv = $('#c3'); const ctx = cv.getContext('2d');
   let yaw = -0.7, pitch = 0.55, zoom = 1, ex = 0, hi = -1;
   // 每個零件的外形（點數太多就抽稀）
   const thin = pl => { const k = Math.max(1, Math.ceil(pl.length / 72)); return pl.filter((_, i) => i % k === 0) };
-  const geo = P.map(p => ({ p, i: A.parts.indexOf(p), loops: p.outline.map(thin), T: p.thickness || 1, cx: (p.bbox[0] + p.bbox[2]) / 2, cy: (p.bbox[1] + p.bbox[3]) / 2 }));
+  const geo = P.map(p => ({ p, i: A.parts.indexOf(p), loops: p.outline.map(thin).filter(l => l.length >= 3), T: p.thickness || 1, cx: (p.bbox[0] + p.bbox[2]) / 2, cy: (p.bbox[1] + p.bbox[3]) / 2 }));
+  for (const g of geo) { g.flat = g.loops.flat(); try { g.tri = triCap(g.loops) } catch (e) { g.tri = [] } }
   const mul = (m, x, y, z) => [m[0] * x + m[1] * y + m[2] * z + m[3], m[4] * x + m[5] * y + m[6] * z + m[7], m[8] * x + m[9] * y + m[10] * z + m[11]];
   let inst = []; for (const g of geo) for (const m of g.p.place) inst.push({ g, m, c: mul(m, g.cx, g.cy, -g.T / 2) });
   let C = [0, 1, 2].map(k => inst.reduce((a, q) => a + q.c[k], 0) / inst.length);
@@ -350,7 +398,57 @@ function asmView(A, onOK) {
     return [cv.width / 2 + X * s, cv.height / 2 - Z2 * s, Y2];
   }
   const L3 = [0.4, -0.5, 0.77]; let fitC = C, fitR = Rr;
+  // WebGL：有深度緩衝，前後遮擋才會對（2D 一面一面排序會破圖）
+  const glc = document.createElement('canvas'); glc.className = cv.className; glc.style.cssText = cv.style.cssText; glc.id = 'c3';
+  let gl = null; try { gl = glc.getContext('webgl', { antialias: true, alpha: false }) } catch (e) { }
+  let GP = null;
+  if (gl) {
+    cv.replaceWith(glc); cv.id = ''; 
+    const sh = (t, src) => { const o = gl.createShader(t); gl.shaderSource(o, src); gl.compileShader(o); return o };
+    GP = gl.createProgram();
+    gl.attachShader(GP, sh(gl.VERTEX_SHADER, 'attribute vec3 p;attribute vec4 c;varying vec4 v;void main(){gl_Position=vec4(p,1.0);v=c;}'));
+    gl.attachShader(GP, sh(gl.FRAGMENT_SHADER, 'precision mediump float;varying vec4 v;void main(){gl_FragColor=v;}'));
+    gl.linkProgram(GP); GP.p = gl.getAttribLocation(GP, 'p'); GP.c = gl.getAttribLocation(GP, 'c'); GP.b1 = gl.createBuffer(); GP.b2 = gl.createBuffer();
+  }
+  let apx = 0, apy = 0;
+  function drawGL() {
+    const W = glc.clientWidth * devicePixelRatio, H = glc.clientHeight * devicePixelRatio; glc.width = W; glc.height = H;
+    { const cs = inst.map(q => [vert(q, q.g.cx, q.g.cy, -q.g.T / 2), Math.hypot(q.g.p.bbox[2] - q.g.p.bbox[0], q.g.p.bbox[3] - q.g.p.bbox[1]) / 2]);
+      const cc = [0, 1, 2].map(k => cs.reduce((a, c) => a + c[0][k], 0) / cs.length); fitC = cc; fitR = Math.max(...cs.map(([c, r]) => Math.hypot(c[0] - cc[0], c[1] - cc[1], c[2] - cc[2]) + r)) }
+    const cvw = { width: W, height: H }, Z = fitR * 2.2 / zoom + 1;
+    const P3 = v => { const x = v[0] - fitC[0], y = v[1] - fitC[1], z = v[2] - fitC[2], cyw = Math.cos(yaw), syw = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+      const X = x * cyw - y * syw, Y = x * syw + y * cyw, Y2 = Y * cp - z * sp, Z2 = Y * sp + z * cp, s = Math.min(W, H) / (2.1 * fitR) * zoom;
+      return [(X * s + apx) / (W / 2), (Z2 * s - apy) / (H / 2), Math.max(-1, Math.min(1, -Y2 / Z))] };
+    const tri = [], col = [], tri2 = [], col2 = [], ln = [], lc = [];
+    const shade = (a, b, c) => { const n = [(b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]), (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]), (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])], nl = Math.hypot(...n) || 1; return 0.5 + 0.5 * Math.abs((n[0] * L3[0] + n[1] * L3[1] + n[2] * L3[2]) / nl) };
+    for (const q of inst) {
+      const on = sel[q.g.p.id].on || solo >= 0, hl = q.g.i === hi, base = on ? PAL[q.g.i % PAL.length] : [120, 128, 140], al = on ? 1 : 0.25;
+      const T = tri, Cc = on ? col : col2, TT = on ? tri : tri2;
+      const top = q.g.flat.map(([x, y]) => vert(q, x, y, 0)), bot = q.g.flat.map(([x, y]) => vert(q, x, y, -q.g.T));
+      const pT = top.map(P3), pB = bot.map(P3);
+      const put = (a, b, c, s) => { for (const v of [a, b, c]) TT.push(v[0], v[1], v[2]); const k = s * (hl ? 1.3 : 1); for (let r = 0; r < 3; r++) Cc.push(Math.min(1, base[0] * k / 255), Math.min(1, base[1] * k / 255), Math.min(1, base[2] * k / 255), al) };
+      if (q.g.tri.length >= 3) {
+        const sT = shade(top[q.g.tri[0]], top[q.g.tri[1]], top[q.g.tri[2]]);
+        for (let i = 0; i < q.g.tri.length; i += 3) { const [a, b, c] = [q.g.tri[i], q.g.tri[i + 1], q.g.tri[i + 2]]; put(pT[a], pT[b], pT[c], sT); put(pB[a], pB[b], pB[c], sT * 0.8) }
+      }
+      let o = 0;
+      for (const l of q.g.loops) { for (let k = 0; k < l.length; k++) { const a = o + k, b = o + (k + 1) % l.length; const s2 = shade(top[a], top[b], bot[b]);
+          put(pT[a], pT[b], pB[b], s2 * 0.85); put(pT[a], pB[b], pB[a], s2 * 0.85);
+          if (on) { ln.push(...pT[a], ...pT[b], ...pB[a], ...pB[b]); for (let r = 0; r < 4; r++) lc.push(hl ? 1 : 0.04, hl ? 1 : 0.05, hl ? 1 : 0.07, hl ? 1 : 0.55) } }
+        o += l.length }
+    }
+    gl.viewport(0, 0, W, H); gl.clearColor(0.043, 0.059, 0.078, 1); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.useProgram(GP); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
+    const send = (pos, cc, mode, n) => { gl.bindBuffer(gl.ARRAY_BUFFER, GP.b1); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pos), gl.STREAM_DRAW); gl.enableVertexAttribArray(GP.p); gl.vertexAttribPointer(GP.p, 3, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, GP.b2); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(cc), gl.STREAM_DRAW); gl.enableVertexAttribArray(GP.c); gl.vertexAttribPointer(GP.c, 4, gl.FLOAT, false, 0, 0); gl.drawArrays(mode, 0, n) };
+    gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1); gl.disable(gl.BLEND); gl.depthMask(true);
+    if (tri.length) send(tri, col, gl.TRIANGLES, tri.length / 3);
+    gl.disable(gl.POLYGON_OFFSET_FILL); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    if (ln.length) send(ln, lc, gl.LINES, ln.length / 3);
+    if (tri2.length) { gl.depthMask(false); send(tri2, col2, gl.TRIANGLES, tri2.length / 3); gl.depthMask(true) }
+  }
   function draw() {
+    if (GP) return drawGL();
     cv.width = cv.clientWidth * devicePixelRatio; cv.height = cv.clientHeight * devicePixelRatio;
     ctx.fillStyle = '#0b0f14'; ctx.fillRect(0, 0, cv.width, cv.height);
     { const cs = inst.map(q => [vert(q, q.g.cx, q.g.cy, -q.g.T / 2), Math.hypot(q.g.p.bbox[2] - q.g.p.bbox[0], q.g.p.bbox[3] - q.g.p.bbox[1]) / 2]);   // 自動對準目前的範圍
@@ -395,9 +493,11 @@ function asmView(A, onOK) {
   $('#aBack').onclick = soloOff;
   $('#ex').oninput = e => { ex = e.target.value / 100; draw() };
   let drag = null, pts = new Map(), pd = 0;
+  if (GP) cv = glc;
   cv.onpointerdown = e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); drag = [e.clientX, e.clientY, yaw, pitch] };
   cv.onpointermove = e => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, [e.clientX, e.clientY]);
     if (pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pd) zoom = Math.max(.3, Math.min(8, zoom * d / pd)); pd = d; draw(); return }
+    if (drag && drag[4]) { const r = devicePixelRatio || 1; apx = drag[5] + (e.clientX - drag[0]) * r; apy = drag[6] + (e.clientY - drag[1]) * r; draw(); return }
     if (drag) { yaw = drag[2] + (e.clientX - drag[0]) * 0.01; pitch = Math.max(-1.5, Math.min(1.5, drag[3] + (e.clientY - drag[1]) * 0.01)); draw() } };
   cv.onpointerup = cv.onpointercancel = e => { pts.delete(e.pointerId); pd = 0; if (!pts.size) drag = null };
   cv.onwheel = e => { e.preventDefault(); zoom = Math.max(.3, Math.min(8, zoom * wheelK(e))); draw() };
