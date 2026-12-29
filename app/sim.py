@@ -18,6 +18,7 @@ def parse(text, rapid=5000.0, tool_dia=1.49):
     x = y = 0.0; z = 50.0; mode = 0; f = 1000.0
     moves = []          # [x, y, z, t, kind]  kind: 0=G0 1=切削
     t = 0.0; zmin = 0.0; bb = [1e9, 1e9, -1e9, -1e9]; n = 0; started = False
+    arcs = []          # 精確圓弧（量尺寸用）：[x0, y0, x1, y1, cx, cy, r, ccw, z]
     for ln in text.splitlines():
         s = ln.strip()
         if not s or s[0] in '%(O': continue
@@ -43,12 +44,13 @@ def parse(text, rapid=5000.0, tool_dia=1.49):
                 while d <= 1e-9: d += 2 * math.pi
             else:
                 while d >= -1e-9: d -= 2 * math.pi
+            if min(z, nz) < 0: arcs.append([round(x, 4), round(y, 4), round(nx, 4), round(ny, 4), round(cx, 4), round(cy, 4), round(r, 4), 1 if mode == 3 else 0, round(min(z, nz), 3)])
             k = max(2, int(abs(d) * r / 0.4))
             for i in range(1, k + 1):
                 px, py = cx + r * math.cos(a0 + d * i / k), cy + r * math.sin(a0 + d * i / k)
                 pz = z + (nz - z) * i / k
                 L = abs(d) * r / k; t += L / f * 60
-                moves.append([round(px, 3), round(py, 3), round(pz, 3), round(t, 3), 1])
+                moves.append([round(px, 3), round(py, 3), round(pz, 3), round(t, 3), 2])        # 2＝圓弧切成的小段（量尺寸改用 arcs）
         else:
             L = math.sqrt((nx - x) ** 2 + (ny - y) ** 2 + (nz - z) ** 2)
             t += L / (rapid if mode == 0 else f) * 60
@@ -56,4 +58,4 @@ def parse(text, rapid=5000.0, tool_dia=1.49):
         x, y, z = nx, ny, nz
         if z < 0 and mode != 0:
             zmin = min(zmin, z); bb = [min(bb[0], x), min(bb[1], y), max(bb[2], x), max(bb[3], y)]
-    return {'moves': moves, 'time': round(t, 1), 'zmin': zmin, 'bbox': bb, 'dia': tool_dia}
+    return {'moves': moves, 'arcs': arcs, 'time': round(t, 1), 'zmin': zmin, 'bbox': bb, 'dia': tool_dia}

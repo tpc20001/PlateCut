@@ -86,3 +86,5 @@ details.info{margin:6px 0}details.info summary{cursor:pointer;font-size:13px;pad
 .pkm button{display:flex;align-items:center;gap:6px;padding:6px 10px;border-radius:10px;border:1px solid #ffffff1f;background:#ffffff08;color:inherit;cursor:pointer;font:inherit;font-size:13px}
 .pkm button svg{color:#43d9ff}.pkm button small{display:block;font-size:11px;opacity:.7}
 .pkm button.on{border-color:#e51e63;background:#e51e6322}
+.mres{margin-top:8px;padding:8px 12px;border-radius:10px;background:#ffd40014;border:1px solid #ffd40055;font-size:13.5px;line-height:1.7;font-variant-numeric:tabular-nums}
+#meas.on{background:#ffd400;color:#111}

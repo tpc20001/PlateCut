@@ -199,3 +199,63 @@ def rings(pls, step, ccw=True, max_cells=160000):
     _CACHE[key] = [[(x - dx, y - dy) for x, y in r] for r in res]
     if len(_CACHE) > 400: _CACHE.clear()
     return res
+
+
+# ---- 圈跟圈之間：直線會撞到島 → 在口袋裡面繞過去（不抬刀）
+_FCACHE = {}
+
+
+def _field_for(pls):
+    xs = [p[0] for pl in pls for p in pl]; ys = [p[1] for pl in pls for p in pl]
+    dx, dy = min(xs), min(ys)
+    key = tuple((round(x - dx, 3), round(y - dy, 3)) for pl in pls for x, y in pl)
+    f = _FCACHE.get(key)
+    if f is None:
+        rel = [[(x - dx, y - dy) for x, y in pl] for pl in pls]
+        W, H = max(xs) - dx, max(ys) - dy
+        h = max(0.1, math.sqrt(max(W * H, 1e-6) / 15000))
+        D, inside, x0, y0, nx, ny = _field(rel, h)
+        f = (D, x0, y0, h, nx, ny); _FCACHE[key] = f
+        if len(_FCACHE) > 200: _FCACHE.clear()
+    return f, dx, dy
+
+
+def route(pls, a, b, ok):
+    """在口袋（刀心範圍）裡從 a 走到 b 的路線（點列，不含 a、含 b）；ok(p, q) 判斷直線能不能走。找不到回傳 None."""
+    import heapq
+    (D, x0, y0, h, nx, ny), dx, dy = _field_for(pls)
+    def node(p):
+        i = int(round((p[0] - dx - x0) / h)); j = int(round((p[1] - dy - y0) / h))
+        best = None
+        for jj in range(j - 2, j + 3):
+            for ii in range(i - 2, i + 3):
+                if 0 <= ii < nx and 0 <= jj < ny and D[jj][ii] > h * 0.3:
+                    d = (ii - i) ** 2 + (jj - j) ** 2
+                    if best is None or d < best[0]: best = (d, ii, jj)
+        return None if best is None else (best[1], best[2])
+    s, t = node(a), node(b)
+    if s is None or t is None: return None
+    pt = lambda n: (x0 + n[0] * h + dx, y0 + n[1] * h + dy)
+    openq = [(0.0, s)]; g = {s: 0.0}; par = {s: None}; R2 = math.sqrt(2)
+    while openq:
+        _, n = heapq.heappop(openq)
+        if n == t: break
+        for di, dj, c in ((1, 0, 1), (-1, 0, 1), (0, 1, 1), (0, -1, 1), (1, 1, R2), (1, -1, R2), (-1, 1, R2), (-1, -1, R2)):
+            m = (n[0] + di, n[1] + dj)
+            if not (0 <= m[0] < nx and 0 <= m[1] < ny) or D[m[1]][m[0]] <= h * 0.3: continue
+            ng = g[n] + c
+            if ng < g.get(m, 1e18):
+                g[m] = ng; par[m] = n
+                heapq.heappush(openq, (ng + math.hypot(m[0] - t[0], m[1] - t[1]), m))
+    if t not in par: return None
+    path = []; n = t
+    while n is not None: path.append(pt(n)); n = par[n]
+    path = [a] + path[::-1][1:-1] + [b]
+    # 拉直：能直接看到的點就跳過去
+    out = [a]; i = 0
+    while i < len(path) - 1:
+        j = len(path) - 1
+        while j > i + 1 and not ok(path[i], path[j]): j -= 1
+        if not ok(path[i], path[j]): return None
+        out.append(path[j]); i = j
+    return out[1:]

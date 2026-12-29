@@ -166,9 +166,11 @@ async function simulate(box, name, title = name) {
    <canvas class="sim" id="cv"></canvas>
    <div class="row" style="margin-top:8px"><div class="seg" id="vm"><button data-v="2" class="on">2D</button><button data-v="3">🧊 2.5D</button></div><button class="b acc" id="play">▶ 播放</button>
    <div class="seg" id="spd"><button data-s="10">10×</button><button data-s="40" class="on">40×</button><button data-s="150">150×</button><button data-s="600">600×</button></div>
+   <button class="b" id="meas" title="點兩下牆面量距離；點圓弧顯示直徑（照 NC 刀路＋刀半徑算）">📏 量尺寸</button>
    <span id="info" class="mut" style="font-variant-numeric:tabular-nums"></span></div>
+   <div id="mres" class="mres" hidden></div>
    <input type="range" id="tl" min="0" max="${T}" step="${T / 2000}" value="0" style="margin-top:10px">
-   <p class="mut" style="font-size:12px;margin:4px 0 0" id="simTip">顏色越深＝切越深；黑色＝切穿。拉桿可以拖、手機可以滑。</p>`, true);
+   <p class="mut" style="font-size:12px;margin:4px 0 0" id="simTip">滾輪縮放、拖曳平移（量尺寸時用右鍵），點兩下回原狀。顏色越深＝切越深；黑色＝切穿；<span style="color:#ff3355">●</span> 下刀、<span style="color:#43d9ff">○</span> 提刀。拉桿可以拖、手機可以滑。</p>`, true);
   const cv = $('#cv'), ctx = cv.getContext('2d');
   const xs = M.map(m => m[0]), ys = M.map(m => m[1]);
   let X0 = Math.min(0, ...xs), Y0 = Math.min(0, ...ys), X1 = Math.max(...xs), Y1 = Math.max(...ys);
@@ -180,7 +182,7 @@ async function simulate(box, name, title = name) {
   const col = z => { if (z >= 0) return null; const d = Math.min(1, -z / T0); if (-z >= T0 - .05) return '#05070a'; const v = Math.round(200 - 140 * d); return `rgb(${v * .85 | 0},${v * .78 | 0},${v * .55 | 0})` };
   let drawn = 0;
   function stock() { ctx.fillStyle = '#0b0f14'; ctx.fillRect(0, 0, W, H); const [a, b] = P(sh ? 0 : X0, sh ? sh.W : Y1), [c, d] = P(sh ? sh.L : X1, sh ? 0 : Y0); ctx.fillStyle = '#d9c9a3'; ctx.fillRect(a, b, c - a, d - b); drawn = 0 }
-  function seg(i) { const a = M[i - 1], b = M[i]; if (b[4] !== 1) return; const c = col(Math.max(a[2], b[2]) < 0 ? Math.min(a[2], b[2]) : 0); if (!c) return;
+  function seg(i) { const a = M[i - 1], b = M[i]; if (!b[4]) return; const c = col(Math.max(a[2], b[2]) < 0 ? Math.min(a[2], b[2]) : 0); if (!c) return;
     ctx.strokeStyle = c; ctx.lineWidth = dia * k; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(...P(a[0], a[1])); ctx.lineTo(...P(b[0], b[1])); ctx.stroke() }
   let img = null;
   function render(t) {
@@ -191,8 +193,9 @@ async function simulate(box, name, title = name) {
     const m = M[Math.max(0, n - 1)], nx = M[Math.min(M.length - 1, n)];
     let px = m[0], py = m[1], pz = m[2];
     if (nx && nx[3] > m[3]) { const f = (t - m[3]) / (nx[3] - m[3]); if (f > 0 && f < 1) { px += (nx[0] - m[0]) * f; py += (nx[1] - m[1]) * f; pz += (nx[2] - m[2]) * f } }
+    marks2(t); drawMeas();
     const [cx, cy] = P(px, py); ctx.beginPath(); ctx.arc(cx, cy, Math.max(4, dia * k * .6), 0, 7); ctx.fillStyle = pz > 0 ? '#43d9ffaa' : '#e51e63'; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
-    $('#info').textContent = `${fmtT(t)} / ${fmtT(T)}　X${px.toFixed(2)} Y${py.toFixed(2)} Z${pz.toFixed(2)}`;
+    $('#info').textContent = `${fmtT(t)} / ${fmtT(T)}　X${px.toFixed(2)} Y${py.toFixed(2)} Z${pz.toFixed(2)}　下刀 ${EV.filter(e => e[4] === 'p' && e[3] <= t).length}/${nP}　提刀 ${EV.filter(e => e[4] === 'r' && e[3] <= t).length}/${nR}`;
   }
   // ---- 🧊 2.5D：拖曳旋轉、滾輪／兩指縮放；深度放大顯示
   let v3 = false, yaw = -0.45, pitch = 0.8, zoom = 1, tNow = 0, panX = 0, panY = 0;
@@ -212,14 +215,72 @@ async function simulate(box, name, title = name) {
     for (const [x, y] of [[X0, Y0], [SX, Y0], [SX, SY], [X0, SY]]) { ctx.beginPath(); ctx.moveTo(...prj(x, y, 0)); ctx.lineTo(...prj(x, y, -T0)); ctx.strokeStyle = '#6b5f48'; ctx.stroke() }
     quad(0, '#d9c9a355', '#d9c9a3');
     const B = {}; // 依深度分組，一次畫一條路徑
-    for (let i = 1; i < n; i++) { const a = M[i - 1], b = M[i]; if (b[4] !== 1 || Math.max(a[2], b[2]) >= 0) continue; const z = Math.min(a[2], b[2]), key = -z >= T0 - .05 ? 'thr' : Math.round(-z / T0 * 6); (B[key] = B[key] || []).push(a, b) }
+    for (let i = 1; i < n; i++) { const a = M[i - 1], b = M[i]; if (!b[4] || Math.max(a[2], b[2]) >= 0) continue; const z = Math.min(a[2], b[2]), key = -z >= T0 - .05 ? 'thr' : Math.round(-z / T0 * 6); (B[key] = B[key] || []).push(a, b) }
     for (const key in B) { ctx.beginPath(); const L = B[key]; for (let i = 0; i < L.length; i += 2) { ctx.moveTo(...prj(L[i][0], L[i][1], L[i][2])); ctx.lineTo(...prj(L[i + 1][0], L[i + 1][1], L[i + 1][2])) }
       ctx.strokeStyle = key === 'thr' ? '#e51e63' : `hsl(${190 - key * 12},85%,${68 - key * 5}%)`; ctx.lineWidth = Math.max(1, dia * k * zoom * 0.35); ctx.lineCap = 'round'; ctx.stroke() }
+    marks3(t);
     const m = M[Math.max(0, n - 1)]; const [cx, cy] = prj(m[0], m[1], m[2]), [tx, ty] = prj(m[0], m[1], m[2] + 6 / EZ);
     ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(tx, ty); ctx.stroke(); ctx.beginPath(); ctx.arc(cx, cy, 4, 0, 7); ctx.fillStyle = m[2] > 0 ? '#43d9ff' : '#e51e63'; ctx.fill();
     $('#info').textContent = `${fmtT(t)} / ${fmtT(T)}　X${m[0].toFixed(2)} Y${m[1].toFixed(2)} Z${m[2].toFixed(2)}`;
   }
+  // ---- 下刀／提刀位置（照 NC 一行一行算出來）
+  const EV = [];
+  for (let i = 1; i < M.length; i++) { const a = M[i - 1], b = M[i];
+    if (a[2] >= 0 && b[2] < 0) EV.push([b[0], b[1], b[2], b[3], 'p']);          // 下刀
+    else if (a[2] < 0 && b[2] >= 0) EV.push([a[0], a[1], a[2], a[3], 'r']) }    // 提刀
+  const nP = EV.filter(e => e[4] === 'p').length, nR = EV.filter(e => e[4] === 'r').length;
+  function marks2(t) { for (const e of EV) { if (e[3] > t) break; const [x, y] = P(e[0], e[1]); ctx.beginPath(); ctx.arc(x, y, e[4] === 'p' ? 3.2 : 4.5, 0, 7);
+    if (e[4] === 'p') { ctx.fillStyle = '#ff3355'; ctx.fill() } else { ctx.strokeStyle = '#43d9ff'; ctx.lineWidth = 1.4; ctx.stroke() } } }
+  function marks3(t) { for (const e of EV) { if (e[3] > t) break; const [x, y] = prj(e[0], e[1], e[2]), [x2, y2] = prj(e[0], e[1], 0);
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x2, y2); ctx.strokeStyle = e[4] === 'p' ? '#ff3355' : '#43d9ff'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.fillStyle = e[4] === 'p' ? '#ff3355' : '#43d9ff'; ctx.fill() } }
+  // ---- 📏 量尺寸：牆面＝刀心路徑往外推刀半徑（直線用 NC 的直線、圓弧用 NC 的圓弧，不是畫面像素）
+  const RT = dia / 2, LN = [], AR = sm.arcs || [];
+  for (let i = 1; i < M.length; i++) { const a = M[i - 1], b = M[i]; if (b[4] === 1 && Math.min(a[2], b[2]) < 0) LN.push([a[0], a[1], b[0], b[1], Math.min(a[2], b[2])]) }
+  const angIn = (a, a0, a1, ccw) => { const T2 = 2 * Math.PI, n = v => ((v % T2) + T2) % T2; return ccw ? n(a - a0) <= n(a1 - a0) + 1e-9 : n(a0 - a) <= n(a0 - a1) + 1e-9 };
+  function nearOnPrim(p, q) {                        // 刀心路徑上離 p 最近的點
+    if (q.length === 5) { const [ax, ay, bx, by] = q, dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy, t = L2 ? Math.max(0, Math.min(1, ((p[0] - ax) * dx + (p[1] - ay) * dy) / L2)) : 0; return [ax + t * dx, ay + t * dy] }
+    const [x0, y0, x1, y1, cx, cy, r, ccw] = q, a = Math.atan2(p[1] - cy, p[0] - cx);
+    if (angIn(a, Math.atan2(y0 - cy, x0 - cx), Math.atan2(y1 - cy, x1 - cx), ccw) || (Math.abs(x0 - x1) < 1e-6 && Math.abs(y0 - y1) < 1e-6)) return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+    return Math.hypot(p[0] - x0, p[1] - y0) < Math.hypot(p[0] - x1, p[1] - y1) ? [x0, y0] : [x1, y1];
+  }
+  const ALLP = LN.concat(AR);
+  function snap(p) {                                 // 最近的牆面點（而且不在別的刀路裡面＝真的有牆）
+    let best = null;
+    for (const q of ALLP) { const c = nearOnPrim(p, q), d = Math.hypot(p[0] - c[0], p[1] - c[1]); if (d < 1e-9) continue;
+      const w = [c[0] + (p[0] - c[0]) / d * RT, c[1] + (p[1] - c[1]) / d * RT], e = Math.abs(d - RT); if (best && e >= best.e) continue;
+      best = { e, w, q } }
+    if (!best) return null;
+    return best;
+  }
+  let meas = false, MP = [];
+  const mres = $('#mres');
+  function drawMeas() { if (v3 || !MP.length) return; ctx.save(); ctx.strokeStyle = '#ffd400'; ctx.fillStyle = '#ffd400'; ctx.lineWidth = 2;
+    for (const m of MP) { const [x, y] = P(m.w[0], m.w[1]); ctx.beginPath(); ctx.arc(x, y, 5, 0, 7); ctx.stroke(); ctx.beginPath(); ctx.moveTo(x - 9, y); ctx.lineTo(x + 9, y); ctx.moveTo(x, y - 9); ctx.lineTo(x, y + 9); ctx.stroke() }
+    if (MP.length === 2) { const [a, b] = MP.map(m => P(m.w[0], m.w[1])); ctx.setLineDash([6, 4]); ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); ctx.setLineDash([]) }
+    ctx.restore() }
+  function measText() {
+    const f = v => v.toFixed(3), out = [];
+    MP.forEach((m, i) => { const q = m.q; let t = `${'AB'[i]}：X${f(m.w[0])} Y${f(m.w[1])}`;
+      if (q.length === 9) { const inside = Math.hypot(m.w[0] - q[4], m.w[1] - q[5]) > q[6]; t += `　圓弧 刀心 R${f(q[6])} → ${inside ? '孔' : '外圓'} <b>Ø${f(2 * (q[6] + (inside ? RT : -RT)))}</b>` }
+      if (m.inner) t += '　<span class="mut">（這點在別的刀路裡，不是牆）</span>'; out.push(t) });
+    if (MP.length === 2) { const [a, b] = MP.map(m => m.w), dx = Math.abs(a[0] - b[0]), dy = Math.abs(a[1] - b[1]); out.push(`距離 <b>${f(Math.hypot(dx, dy))}</b> mm　ΔX ${f(dx)}　ΔY ${f(dy)}`) }
+    mres.innerHTML = out.join('<br>') + `<br><span class="mut">照 NC 算：刀心路徑＋刀半徑 ${RT}（Ø${dia}）。再點一次重新量。</span>`; mres.hidden = false }
+  $('#meas').onclick = () => { meas = !meas; $('#meas').classList.toggle('on', meas); MP = []; mres.hidden = !meas; if (meas) { mres.innerHTML = '在 2D 畫面上點牆面（孔邊、外框邊）；點一個圓弧會直接顯示直徑，點兩個點顯示距離。'; if (v3) $('#vm [data-v="2"]').click() } draw(+tl.value) };
+  cv.addEventListener('click', e => { if (!meas || v3) return; const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1, px = (e.clientX - r.left) * d, py = (e.clientY - r.top) * d;
+    const p = [(px - ox) / k, (oy - py) / k], m = snap(p); if (!m) return; if (MP.length >= 2) MP = []; MP.push(m); render(+tl.value); measText() });
   const draw = t => v3 ? render3(t) : render(t);
+  S._sim = { P, snap, arcs: AR, ev: EV };                // 給測試用
+  // ---- 2D 也可以縮放平移：滾輪（以游標為中心）、右鍵／中鍵拖曳（沒開量尺寸時左鍵也可以），點兩下回原狀
+  const re2 = () => { stock(); img = null; drawn = 0; render(+tl.value) };
+  cv.addEventListener('wheel', e => { if (v3) return; e.preventDefault(); const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1, mx = (e.clientX - r.left) * d, my = (e.clientY - r.top) * d;
+    const f = Math.min(80 * (W / (X1 - X0 + 10)) / k, Math.max(0.5 * (W / (X1 - X0 + 10)) / k, wheelK(e))); ox = mx - (mx - ox) * f; oy = my - (my - oy) * f; k *= f; re2() }, { passive: false });
+  let d2 = null;
+  cv.addEventListener('pointerdown', e => { if (v3) return; if (meas && e.button === 0) return; d2 = [e.clientX, e.clientY, ox, oy]; try { cv.setPointerCapture(e.pointerId) } catch (_) { } });
+  cv.addEventListener('pointermove', e => { if (v3 || !d2) return; const d = devicePixelRatio || 1; ox = d2[2] + (e.clientX - d2[0]) * d; oy = d2[3] + (e.clientY - d2[1]) * d; re2() });
+  cv.addEventListener('pointerup', () => { d2 = null });
+  cv.addEventListener('contextmenu', e => e.preventDefault());
+  cv.addEventListener('dblclick', () => { if (v3) return; size(); re2() });
   let drag = null; const pts = new Map();
   cv.oncontextmenu = e => { if (v3) e.preventDefault() };
   cv.ondblclick = () => { if (!v3) return; yaw = -0.45; pitch = 0.8; zoom = Z0; panX = panY = 0; render3(tNow) };
