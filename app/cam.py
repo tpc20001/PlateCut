@@ -447,14 +447,14 @@ class NCWriter:
         f = self.mat['feed']
         for p in pts[1:]: self._mv('G1', x=p[0], y=p[1], f=f)
 
-    def cut_rings(self, rings, core, depth, prev_depth, pls, cont=False, last=True):
+    def cut_rings(self, rings, core, depth, prev_depth, pls, cont=False, last=True, fixed=False):
         """口袋沿輪廓：從中間下刀，一圈一圈往外，圈跟圈之間在底下直接走過去（不抬刀），最後一圈就是精修邊."""
         f = self.mat['feed']; first = True
         if core:
             self.cut_lines(core, depth, prev_depth, pls + [poly(rings[0], deg=6)] if rings else pls); first = False
         n = 0
         rings = list(rings)
-        if len(rings) > 2:                                # 粗加工的圈：下一圈挑「直線走得到、最近的」，少繞路；精修邊（最後幾圈）順序不動
+        if len(rings) > 2 and not fixed:                  # 粗加工的圈：下一圈挑「直線走得到、最近的」，少繞路；精修邊（最後幾圈）順序不動
             nfin = sum(1 for _ in fin_loops) if (fin_loops := getattr(self, '_fin', None)) else 0
             rough, tail = (rings[:-nfin], rings[-nfin:]) if nfin else (rings, [])
             order = []; cur = seg_start(rough[0][0]) if rough else None
@@ -469,7 +469,7 @@ class NCWriter:
             rings = order + tail
         for lp in rings:
             cur = (self.x, self.y)
-            if not first:
+            if not first or (cont and self.z is not None and self.z < 0):      # 從離刀子最近的地方開始這一圈（接著上一層時，剛好就在刀子底下）
                 k = min(range(len(lp)), key=lambda i: dist(seg_start(lp[i]), cur)) if lp[0][0] != 'C' else 0
                 lp = lp[k:] + lp[:k]
             a = seg_start(lp[0])
@@ -482,7 +482,7 @@ class NCWriter:
                         except Exception: way = None
                     if way:
                         for q in way: self._mv('G1', x=q[0], y=q[1], f=f)
-                    else: self.retract(); self.go_to(a, prev_depth, depth); first = False
+                    else: self.retract(); self.ring_runs += 1; self.go_to(a, prev_depth, depth); first = False
                 if first: self.step_down(depth); first = False
             elif first: self.go_to(a, prev_depth, depth); first = False
             elif dist(cur, a) > 1e-4:
@@ -597,7 +597,8 @@ def make_nc(placed, thickness, tool, mat, st, trim=None):
                 rings, core = rg; prev = 0.0; byf = st.get('order', 'feature') == 'feature'
                 for li, d in enumerate(lays):
                     if not started: w.header(*(core[0][0] if core else seg_start(rings[0][0]))); started = True
-                    expected += w.cut_rings(rings, core, d, prev, pls, cont=byf and li > 0, last=(not byf) or li == len(lays) - 1); prev = d
+                    rev = byf and li % 2 == 1                     # 一個一個切到底：單數層 由內往外、雙數層 由外往內 → 每層的終點＝下一層的起點，原地往下，不用走、不抬刀
+                    expected += w.cut_rings(rings[::-1] if rev else rings, core, d, prev, pls, cont=byf and li > 0, last=(not byf) or li == len(lays) - 1, fixed=rev); prev = d
                 stat('pocket', pk['depth'], lays, t0)
                 continue
             rast, pls = pocket_raster(pk['loops'], stepover)
