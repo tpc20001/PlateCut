@@ -503,6 +503,13 @@ def api_file(h):
     return h.send(200, b, 'application/octet-stream', {'Content-Disposition': f"attachment; filename*=UTF-8''{fn}"})
 
 
+def api_demo(h):
+    """🧪 測試檔（app/demo 裡的 STEP）."""
+    f = HERE / 'demo' / safe_name(h.q.get('name'))
+    if f.suffix.lower() not in ('.step', '.stp') or not f.is_file(): return h.j({'ok': False, 'message': '沒有這個測試檔'}, 404)
+    return h.send(200, f.read_bytes(), 'application/octet-stream')
+
+
 def api_sim(h):
     f = _box_file(h, h.q)
     cfg = h.A.cfg; dia = 1.49
@@ -736,7 +743,7 @@ def api_open(h):
 
 ROUTES = {('GET', '/api/state'): api_state, ('POST', '/api/step'): api_step, ('POST', '/api/run'): api_run,
           ('POST', '/api/settings'): api_settings, ('GET', '/api/files'): api_files, ('GET', '/api/file'): api_file,
-          ('POST', '/api/usb'): api_usb, ('GET', '/api/sim'): api_sim, ('POST', '/api/orient'): api_orient, ('GET', '/api/devices'): api_devices, ('POST', '/api/send'): api_send,
+          ('POST', '/api/usb'): api_usb, ('GET', '/api/sim'): api_sim, ('GET', '/api/demo'): api_demo, ('POST', '/api/orient'): api_orient, ('GET', '/api/devices'): api_devices, ('POST', '/api/send'): api_send,
           ('GET', '/api/ts'): api_ts, ('POST', '/api/ts_login'): api_ts_login, ('POST', '/api/quit'): api_quit,
           ('POST', '/api/update'): api_update, ('GET', '/api/log'): api_log, ('POST', '/api/logout'): api_logout,
           ('GET', '/api/changelog'): api_changelog, ('GET', '/api/upd'): api_upd_status, ('POST', '/api/upd/check'): api_upd_check, ('POST', '/api/upd/install'): api_upd_install, ('POST', '/api/open'): api_open,

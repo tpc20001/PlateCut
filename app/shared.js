@@ -8,6 +8,12 @@ const LS = { get(k, d) { try { const v = localStorage.getItem('pc_' + k); return
 const fmtT = s => { s = Math.round(s); const m = Math.floor(s / 60), x = s % 60; return m ? `${m} 分 ${String(x).padStart(2, '0')} 秒` : `${x} 秒` };
 const fmtB = b => b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : b > 1e3 ? (b / 1e3).toFixed(0) + ' KB' : b + ' B';
 const num = v => { const x = parseFloat(String(v).replace(',', '.')); return isFinite(x) ? x : NaN };
+/* 🧪 測試檔（電腦版、網頁版同一份清單；檔案在 app/demo） */
+const DEMOS = [['AO01A-20250106.STEP', 'AO01A 無人機機架（組合件，4／8 mm）'], ['AN01-bakelite-plates-20261231.STEP', 'AN01 電木板（7 片，2／4 mm，有沉頭、馬達座狹長槽）']];
+function demoPick(load) {
+  modal(`<h2>🧪 測試檔</h2><div class="demos">${DEMOS.map(([f, t], i) => `<button class="b" data-demo="${i}">${esc(t)}</button>`).join('')}</div>`);
+  $$('#mbox [data-demo]').forEach(b => b.onclick = () => { closeModal(); load(DEMOS[+b.dataset.demo][0]) });
+}
 function toast(t, ms = 2600) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => e.classList.remove('on'), ms) }
 
 function outlineSvg(p, w = 84, h = 60) {
@@ -96,6 +102,7 @@ async function sheetJpg(idx) {
 }
 function modal(html, wide) { $('#mbox').innerHTML = `<button class="x" onclick="closeModal()">✕</button>` + html; $('#mbox').style.width = wide ? 'min(1200px,100%)' : ''; $('#modal').hidden = false }
 function closeModal() { $('#modal').hidden = true; $('#mbox').innerHTML = ''; if (S.simStop) S.simStop() }
+addEventListener('keydown', e => { const m = $('#modal'); if (e.key === 'Escape' && m && !m.hidden) closeModal() });   // Esc 關視窗（電腦版、網頁版都一樣）
 $('#modal').onclick = e => { if (e.target.id === 'modal') closeModal() };
 
 /* ------------------------------------------------------------ 🎯 DXF：點區域選 保留／挖穿／挖槽 */
@@ -158,27 +165,251 @@ async function dxfEdit(fid) {
 }
 
 /* ------------------------------------------------------------ ▶ 模擬（一層一層切下去） */
+/* ------------------------------------------------------------ 🧊 2.5D 實體切削
+   照 NC 的每一段移動，把刀底圓盤掃過的地方從「高度圖」壓下去（每格記這一點被切到多深），
+   再用 WebGL2 一個像素一條視線去找最先碰到的面（頂面、槽底、牆、刀具）。沒有 WebGL2 就回傳 null，畫面改用刀路線。 */
+const SOLID_FS = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+#define MAXS 400
+uniform sampler2D uH;
+uniform vec2 uRes, uCtr, uYaw, uPit, uC, uG0;
+uniform float uKK, uEZ, uCs, uT, uThr, uTLen;
+uniform ivec2 uN;
+uniform vec4 uTool;
+uniform int uAA;
+out vec4 oCol;
+const vec3 LDIR = vec3(-0.4505, -0.6007, 0.6607);
+const vec3 STOCK = vec3(0.851, 0.788, 0.639);
+const vec3 BED = vec3(0.020, 0.027, 0.039);
+float Hc(ivec2 c) { return max(texelFetch(uH, clamp(c, ivec2(0), uN - 1), 0).r, -uT); }
+float lit(vec3 n) { return 0.52 + 0.48 * max(dot(n, LDIR), 0.0) / 0.6607; }
+vec3 floorCol(float dep) { float v = (200.0 - 140.0 * clamp(dep / uT, 0.0, 1.0)) / 255.0; return vec3(0.85, 0.78, 0.55) * v; }
+vec4 trace(vec2 fc) {
+  vec2 px = vec2(fc.x, uRes.y - fc.y);
+  float u = (px.x - uCtr.x) / uKK, v = -(px.y - uCtr.y) / uKK;
+  float c = uYaw.x, s = uYaw.y, cp = uPit.x, sp = uPit.y;
+  vec3 O = vec3(uC.x + u * c + v * cp * s, uC.y - u * s + v * cp * c, v * sp / uEZ);
+  vec3 D = vec3(sp * s, sp * c, -cp / uEZ);
+  vec3 bmin = vec3(uG0, -uT), bmax = vec3(uG0 + vec2(uN) * uCs, 0.0);
+  float t0 = -1e30, t1 = 1e30; int ax = 2; bool inBox = true;
+  for (int k = 0; k < 3; k++) {
+    float d = D[k], o = O[k];
+    if (abs(d) < 1e-7) { if (o < bmin[k] || o > bmax[k]) inBox = false; }
+    else { float ta = (bmin[k] - o) / d, tb = (bmax[k] - o) / d, tn = min(ta, tb), tf = max(ta, tb); if (tn > t0) { t0 = tn; ax = k; } t1 = min(t1, tf); }
+  }
+  float tHit = 1e30; vec3 col = vec3(0.0);
+  if (inBox && t0 <= t1) {
+    float t = t0; vec3 p = O + t * D;
+    vec2 g = (p.xy - uG0) / uCs;
+    ivec2 cI = clamp(ivec2(floor(g)), ivec2(0), uN - 1);
+    vec2 dg = D.xy / uCs;
+    ivec2 st = ivec2(dg.x > 0.0 ? 1 : -1, dg.y > 0.0 ? 1 : -1);
+    bvec2 mv = bvec2(abs(dg.x) > 1e-9, abs(dg.y) > 1e-9);
+    vec2 tD = vec2(mv.x ? 1.0 / abs(dg.x) : 1e30, mv.y ? 1.0 / abs(dg.y) : 1e30);
+    vec2 tM = vec2(mv.x ? t + (dg.x > 0.0 ? float(cI.x) + 1.0 - g.x : g.x - float(cI.x)) * tD.x : 1e30,
+                   mv.y ? t + (dg.y > 0.0 ? float(cI.y) + 1.0 - g.y : g.y - float(cI.y)) * tD.y : 1e30);
+    int axis = ax, kind = 0; float hz = 0.0; vec3 n = vec3(0.0, 0.0, 1.0);
+    for (int i = 0; i < MAXS; i++) {
+      float h = Hc(cI), z = O.z + t * D.z;
+      if (z <= h + 1e-4) {
+        if (axis == 2 || z >= h - 2e-4) { kind = 1; hz = h; } else { kind = 2; hz = z; n = axis == 0 ? vec3(-float(st.x), 0.0, 0.0) : vec3(0.0, -float(st.y), 0.0); }
+        tHit = t; break;
+      }
+      float tn = min(tM.x, tM.y), tz = (h - O.z) / D.z;
+      if (tz <= tn) { kind = 1; hz = h; tHit = tz; break; }
+      if (tn >= t1) break;
+      t = tn;
+      if (tM.x < tM.y) { cI.x += st.x; tM.x += tD.x; axis = 0; } else { cI.y += st.y; tM.y += tD.y; axis = 1; }
+      if (cI.x < 0 || cI.y < 0 || cI.x >= uN.x || cI.y >= uN.y) break;
+      if (i == MAXS - 1) { kind = 3; tHit = t; }
+    }
+    if (kind == 1) {                                   // 頂面／槽底／切穿看到的檯面
+      float dep = -hz;
+      if (dep >= uThr) col = BED;
+      else {
+        float occ = 0.0, low = 0.0;
+        for (int k = 0; k < 8; k++) { float a = float(k) * 0.7853982; float hh = Hc(cI + ivec2(floor(vec2(cos(a), sin(a)) * 2.5 + 0.5)));
+          occ += clamp((hh - hz) / 0.8, 0.0, 1.0); low = max(low, hz - hh); }
+        col = (dep < 1e-3 ? STOCK : floorCol(dep)) * (1.0 - 0.32 * occ / 8.0);
+        if (dep < 1e-3 && low > 0.02) col *= 0.9;         // 頂面的邊：稍微深一點，輪廓比較清楚
+      }
+    } else if (kind == 2) {                            // 牆：用附近的高度差算出平滑的法線
+      vec2 gr = vec2(0.0);
+      for (int k = 0; k < 48; k++) { float a = float(k) * 0.1308997, rr = k - (k / 3) * 3 == 0 ? 2.5 : (k - (k / 3) * 3 == 1 ? 4.0 : 5.5); vec2 d = vec2(cos(a), sin(a)); gr += d * Hc(cI + ivec2(floor(d * rr + 0.5))); }
+      float gL = length(gr); vec3 ns = gL > 1e-4 ? vec3(-gr / gL, 0.0) : n;
+      if (dot(ns, -D) < 0.05) ns = n;
+      float dep = clamp(-hz / uT, 0.0, 1.0);
+      col = STOCK * 0.74 * lit(ns) * (1.0 - 0.38 * dep);
+    } else if (kind == 3) col = BED;
+  }
+  if (uTLen > 0.0) {                                    // 刀具：直立圓柱（刀尖在 uTool.z）
+    vec2 q = O.xy - uTool.xy; float r = uTool.w, zb = uTool.z, zt = uTool.z + uTLen;
+    float A = dot(D.xy, D.xy), tt = 1e30; vec3 tn_ = vec3(0.0, 0.0, 1.0);
+    if (A < 1e-12) { if (dot(q, q) <= r * r) tt = (zt - O.z) / D.z; }
+    else {
+      float B = dot(q, D.xy), Cq = dot(q, q) - r * r, disc = B * B - A * Cq;
+      if (disc > 0.0) {
+        float sq = sqrt(disc), ta = (-B - sq) / A, tb = (-B + sq) / A, za = O.z + ta * D.z;
+        if (za <= zt && za >= zb) { tt = ta; tn_ = vec3((q + ta * D.xy) / r, 0.0); }
+        else if (za > zt) { float tc = (zt - O.z) / D.z; if (tc >= ta && tc <= tb) tt = tc; }
+      }
+    }
+    if (tt < tHit) {
+      tHit = tt; float zh = O.z + tt * D.z;
+      vec3 steel = vec3(0.80, 0.83, 0.87) * (0.45 + 0.55 * max(dot(tn_, LDIR), 0.0) / 0.6607);
+      vec3 tip = uTool.z < 0.0 ? vec3(0.898, 0.118, 0.388) : vec3(0.263, 0.851, 1.0);
+      col = zh - zb < min(1.2, uTLen * 0.12) && tn_.z < 0.5 ? mix(steel, tip, 0.85) : steel;
+    }
+  }
+  return tHit > 9e29 ? vec4(0.0) : vec4(col, 1.0);
+}
+void main() {
+  vec4 a = vec4(0.0); int n = uAA > 1 ? 4 : 1; float o = uAA > 1 ? 0.25 : 0.0;   // 靜止時一個像素看 4 條視線（去鋸齒），拖曳和播放時 1 條
+  for (int k = 0; k < 4; k++) { if (k >= n) break; vec4 c = trace(gl_FragCoord.xy + vec2(k == 0 || k == 3 ? -o : o, k < 2 ? -o : o)); a += vec4(c.rgb * c.a, c.a); }
+  a /= float(n);
+  if (a.a < 0.01) discard;
+  oCol = vec4(a.rgb / a.a, a.a);
+}`;
+function simSolid(glc, M, AR, o) {
+  let gl = null;
+  try { gl = glc.getContext('webgl2', { antialias: false, alpha: true, premultipliedAlpha: false, preserveDrawingBuffer: true }) } catch (e) { }
+  if (!gl) return null;
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s };
+  let prog, tex, MAXT = 4096;
+  try {
+    prog = gl.createProgram();
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER, '#version 300 es\nvoid main(){ vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0); gl_Position = vec4(p, 0.0, 1.0); }'));
+    gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, SOLID_FS)); gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    MAXT = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), 8192);
+    tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, 1, 1, 0, gl.RED, gl.FLOAT, new Float32Array(1));
+    if (gl.getError() !== gl.NO_ERROR) throw new Error('R32F texture');
+  } catch (e) { console.warn('2.5D 實體：這台不支援，改用刀路線', e); return null }
+  const U = {}; for (const k of ['uH', 'uRes', 'uCtr', 'uYaw', 'uPit', 'uC', 'uG0', 'uKK', 'uEZ', 'uCs', 'uT', 'uThr', 'uTLen', 'uN', 'uTool', 'uAA']) U[k] = gl.getUniformLocation(prog, k);
+  const r = o.dia / 2, NMAX = 2.4e6, Hm = new Float32Array(NMAX);
+  // 高度圖只蓋「畫面看得到的那一塊板子」，一格大約 1 個像素：拉多近都清楚，板子多大記憶體都一樣
+  let G = null, dj0 = 0, dj1 = -1, fresh = false, done = 0, lastT = -1, cost = 0, lost = false, dead = false, tm = 0, lastV = null, builds = 0;
+  glc.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true });
+  function capsule(ax, ay, az, bx, by, bz) {            // 刀底圓盤從 A 掃到 B：格子中心在掃過的範圍內就壓到那一點的深度
+    if (az >= 0 && bz >= 0) return;
+    const x0 = G.x0, y0 = G.y0, cs = G.cs, nx = G.nx, ny = G.ny;
+    if (Math.max(ax, bx) + r < x0 || Math.min(ax, bx) - r > x0 + nx * cs) return;
+    let j0 = Math.ceil((Math.min(ay, by) - r - y0) / cs - 0.5), j1 = Math.floor((Math.max(ay, by) + r - y0) / cs - 0.5); if (j0 < 0) j0 = 0; if (j1 >= ny) j1 = ny - 1; if (j0 > j1) return;
+    const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy, L = Math.sqrt(L2), pt = L < 1e-9, ux = pt ? 0 : dx / L, uy = pt ? 0 : dy / L, flat = az === bz, r2 = r * r;
+    for (let j = j0; j <= j1; j++) {
+      const yc = y0 + (j + 0.5) * cs, wy = yc - ay; let xl = Infinity, xr = -Infinity;
+      if (wy * wy <= r2) { const h = Math.sqrt(r2 - wy * wy); xl = ax - h; xr = ax + h }
+      if (!pt) {
+        const e = yc - by; if (e * e <= r2) { const h = Math.sqrt(r2 - e * e); if (bx - h < xl) xl = bx - h; if (bx + h > xr) xr = bx + h }
+        let lo = -Infinity, hi = Infinity;                // 中間的長方形：沿線 0～L、兩側 ±r
+        if (Math.abs(ux) > 1e-12) { const p = ax - wy * uy / ux, q = ax + (L - wy * uy) / ux; lo = Math.min(p, q); hi = Math.max(p, q) } else if (wy * uy < 0 || wy * uy > L) lo = Infinity;
+        if (Math.abs(uy) > 1e-12) { const p = ax + (wy * ux - r) / uy, q = ax + (wy * ux + r) / uy; lo = Math.max(lo, Math.min(p, q)); hi = Math.min(hi, Math.max(p, q)) } else if (Math.abs(wy * ux) > r) lo = Infinity;
+        if (lo <= hi) { if (lo < xl) xl = lo; if (hi > xr) xr = hi }
+      }
+      if (xl > xr) continue;
+      let i0 = Math.ceil((xl - x0) / cs - 0.5), i1 = Math.floor((xr - x0) / cs - 0.5); if (i0 < 0) i0 = 0; if (i1 >= nx) i1 = nx - 1; if (i0 > i1) continue;
+      const row = j * nx;
+      if (flat) { for (let q = row + i0, e = row + i1; q <= e; q++) if (Hm[q] > az) Hm[q] = az }
+      else for (let i = i0; i <= i1; i++) { let t = pt ? 1 : ((x0 + (i + 0.5) * cs - ax) * dx + wy * dy) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t; const z = az + (bz - az) * t; if (z < 0 && Hm[row + i] > z) Hm[row + i] = z }
+      if (j < dj0) dj0 = j; if (j > dj1) dj1 = j;
+    }
+  }
+  function seg(i, f) {                                  // 第 i 段移動切到 f（0～1）；圓弧照 NC 的圓心半徑走，不是用弦
+    const a = M[i - 1], b = M[i]; if (!b[4]) return;    // G0 不切
+    const az = a[2], bz = az + (b[2] - az) * f; if (az >= 0 && bz >= 0) return;
+    if (Math.max(a[0], b[0]) + r + 0.1 < G.x0 || Math.min(a[0], b[0]) - r - 0.1 > G.x1 || Math.max(a[1], b[1]) + r + 0.1 < G.y0 || Math.min(a[1], b[1]) - r - 0.1 > G.y1) return;
+    const q = b[4] === 2 && b[5] >= 0 ? AR[b[5]] : null;
+    if (!q) return capsule(a[0], a[1], az, a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, bz);
+    const cx = q[4], cy = q[5], R = q[6], t0 = Math.atan2(a[1] - cy, a[0] - cx); let d = Math.atan2(b[1] - cy, b[0] - cx) - t0;
+    if (q[7]) { while (d <= 1e-12) d += 2 * Math.PI } else { while (d >= -1e-12) d -= 2 * Math.PI }
+    d *= f; const tol = Math.max(G.cs * 0.25, 0.002), dm = tol >= R ? 7 : 2 * Math.acos(1 - tol / R), m = Math.max(1, Math.ceil(Math.abs(d) / dm));
+    let px = a[0], py = a[1], pz = az;
+    for (let k = 1; k <= m; k++) { const g = k / m, x = cx + R * Math.cos(t0 + d * g), y = cy + R * Math.sin(t0 + d * g), z = az + (bz - az) * g; capsule(px, py, pz, x, y, z); px = x; py = y; pz = z }
+  }
+  const idx = t => { let lo = 0, hi = M.length; while (lo < hi) { const m = (lo + hi) >> 1; if (M[m][3] > t) hi = m; else lo = m + 1 } return lo };   // 第一個時間 > t 的移動
+  function cutTo(t) {                                   // 把材料切到時間 t（往回拉就整塊重來）
+    if (!G) { lastT = t; return }
+    if (t < lastT) { Hm.fill(0, 0, G.nx * G.ny); done = 0; fresh = true }
+    lastT = t; const n = idx(t);
+    for (let i = done + 1; i < n; i++) seg(i, 1);
+    done = Math.max(done, n - 1);
+    if (n >= 1 && n < M.length) { const a = M[n - 1], b = M[n], f = b[3] > a[3] ? (t - a[3]) / (b[3] - a[3]) : 1; if (f > 0) seg(n, Math.min(1, f)) }
+  }
+  function want(v) {                                    // 這個視角：看得到板子的哪一塊（頂面和底面都算）、一格要多小
+    const c = Math.cos(v.yaw), s = Math.sin(v.yaw), cp = Math.cos(v.pitch), sp = Math.sin(v.pitch), EZ = v.EZ || 1;
+    let ax = 1e30, ay = 1e30, bx = -1e30, by = -1e30;
+    for (const [sx, sy] of [[0, 0], [glc.width, 0], [glc.width, glc.height], [0, glc.height]]) for (const z of [0, -o.T]) {
+      const u = (sx - v.cx) / v.kk, w = -(sy - v.cy) / v.kk, yr = (w - z * EZ * sp) / cp, x = v.CX + u * c + yr * s, y = v.CY - u * s + yr * c;
+      if (x < ax) ax = x; if (x > bx) bx = x; if (y < ay) ay = y; if (y > by) by = y }
+    ax = Math.max(ax, o.x0); ay = Math.max(ay, o.y0); bx = Math.min(bx, o.x1); by = Math.min(by, o.y1);
+    if (!(ax < bx && ay < by)) return null;
+    const px = (bx - ax) * 0.22 + r, py = (by - ay) * 0.22 + r;                      // 往外多留一圈：小小拖一下不用重算
+    const x0 = Math.max(o.x0, ax - px), y0 = Math.max(o.y0, ay - py), x1 = Math.min(o.x1, bx + px), y1 = Math.min(o.y1, by + py);
+    const cs = Math.max(Math.min(Math.max(1.0 / v.kk, 0.006), o.dia * 0.5), Math.sqrt((x1 - x0) * (y1 - y0) / NMAX) * 1.0005, (x1 - x0) / MAXT, (y1 - y0) / MAXT);
+    return { ax, ay, bx, by, x0, y0, x1, y1, cs };
+  }
+  function fit(v) {                                     // 現在的高度圖還夠用就留著；不夠（看到外面了、或拉近後太粗）才重建
+    const w = want(v); if (!w) { G = null; return false }
+    if (G && G.x0 <= w.ax + 1e-9 && G.y0 <= w.ay + 1e-9 && G.x1 >= w.bx - 1e-9 && G.y1 >= w.by - 1e-9 && G.cs <= w.cs * (v.moving ? 2.2 : 1.25)) return G.cs > w.cs * 1.25;
+    let cs = w.cs; if (v.moving && cost > 35) cs *= 1.8;                              // 拖曳中而且上次算很久：先粗一點，放手再補細
+    const nx = Math.max(1, Math.min(MAXT, Math.ceil((w.x1 - w.x0) / cs))), ny = Math.max(1, Math.min(MAXT, Math.ceil((w.y1 - w.y0) / cs)));
+    G = { x0: w.x0, y0: w.y0, x1: w.x0 + nx * cs, y1: w.y0 + ny * cs, cs, nx, ny };
+    Hm.fill(0, 0, nx * ny); done = 0; lastT = -1; fresh = true; builds++;
+    return cs > w.cs * 1.25;
+  }
+  function show(t, v) {                                 // 切到時間 t、照視角 v 畫出來
+    if (lost || dead) return;
+    lastV = v; clearTimeout(tm);
+    const again = fit(v), re = fresh, t0 = performance.now();
+    cutTo(t); if (re) cost = performance.now() - t0;
+    gl.viewport(0, 0, glc.width, glc.height); gl.useProgram(prog); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
+    if (G) {
+      if (fresh) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, G.nx, G.ny, 0, gl.RED, gl.FLOAT, Hm, 0); fresh = false }
+      else if (dj1 >= dj0) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, dj0, G.nx, dj1 - dj0 + 1, gl.RED, gl.FLOAT, Hm, dj0 * G.nx);
+      dj0 = G.ny; dj1 = -1;
+    }
+    gl.uniform1i(U.uH, 0); gl.uniform2f(U.uRes, glc.width, glc.height); gl.uniform2f(U.uCtr, v.cx, v.cy);
+    gl.uniform2f(U.uYaw, Math.cos(v.yaw), Math.sin(v.yaw)); gl.uniform2f(U.uPit, Math.cos(v.pitch), Math.sin(v.pitch));
+    gl.uniform2f(U.uC, v.CX, v.CY); gl.uniform1f(U.uKK, v.kk); gl.uniform1f(U.uEZ, v.EZ || 1);
+    if (G) { gl.uniform2f(U.uG0, G.x0, G.y0); gl.uniform1f(U.uCs, G.cs); gl.uniform2i(U.uN, G.nx, G.ny) } else { gl.uniform2f(U.uG0, 1e7, 1e7); gl.uniform1f(U.uCs, 1); gl.uniform2i(U.uN, 1, 1) }
+    gl.uniform1f(U.uT, o.T); gl.uniform1f(U.uThr, o.thr); gl.uniform1i(U.uAA, v.moving || v.fast ? 1 : 2);
+    const tl = v.tool; gl.uniform4f(U.uTool, tl ? tl[0] : 0, tl ? tl[1] : 0, tl ? tl[2] : 0, r); gl.uniform1f(U.uTLen, tl ? o.tlen : 0);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (again || v.moving) tm = setTimeout(() => show(lastT < 0 ? t : lastT, Object.assign({}, lastV, { moving: false })), 170);   // 放手後補細、去鋸齒
+  }
+  return { ok: true, show, plate: o, get grid() { return G }, get builds() { return builds },
+    h: (x, y) => { if (!G) return null; const i = Math.floor((x - G.x0) / G.cs), j = Math.floor((y - G.y0) / G.cs); return i < 0 || j < 0 || i >= G.nx || j >= G.ny ? null : Hm[j * G.nx + i] },
+    px: (x, y) => { const b = new Uint8Array(4); gl.readPixels(Math.round(x), glc.height - 1 - Math.round(y), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, b); return [...b] },   // 畫布座標（左上角原點）的顏色
+    free: () => { dead = true; clearTimeout(tm); try { gl.deleteTexture(tex); gl.deleteProgram(prog); const x = gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext() } catch (e) { } } };
+}
+
 async function simulate(box, name, title = name) {
   modal(`<h2>▶ 模擬：${esc(title)}</h2><p class="mut">讀取中…</p>`, true);
   const j = await PCX.sim(box, name); if (!j.ok) return modal(`<div class="msg e">${esc(j.message)}</div>`);
   const sm = j.sim, M = sm.moves, T = sm.time || 1;
-  const sh = (S.res && S.res.sheet) || null;
+  // 這個檔是哪一片板子：還沒存檔的用「工作編號/第幾片」找，存過的用檔名找；找不到就用刀路範圍當板子
+  const R0 = S.res, mref = /^(.*)\/(\d+)$/.exec(String(name));
+  const ss = R0 && R0.result ? (box === 'mem' ? (mref && String(R0.id) === mref[1] ? R0.result.sheets[+mref[2]] : null) : R0.result.sheets.find(x => x.saved === name || x.file === name)) : null;
+  const sh = ss ? { L: ss.L || R0.sheet.L, W: ss.W || R0.sheet.W, T: +(ss.T || R0.sheet.T) || 0 } : null;
   modal(`<h2>▶ 模擬：${esc(title)}</h2>
-   <canvas class="sim" id="cv"></canvas>
+   <div class="simw"><canvas class="simg" id="cvg" hidden></canvas><canvas class="sim" id="cv"></canvas></div>
    <div class="row" style="margin-top:8px"><div class="seg" id="vm"><button data-v="2" class="on">2D</button><button data-v="3">🧊 2.5D</button></div><button class="b acc" id="play">▶ 播放</button>
    <div class="seg" id="spd"><button data-s="10">10×</button><button data-s="40" class="on">40×</button><button data-s="150">150×</button><button data-s="600">600×</button></div>
-   <button class="b" id="meas" title="點兩下牆面量距離；點圓弧顯示直徑（照 NC 刀路＋刀半徑算）">📏 量尺寸</button>
+   <button class="b" id="meas" title="點兩下牆面量距離；點圓弧顯示直徑（照 NC 刀路＋刀半徑算）">📏 量尺寸</button><button class="b" id="tpl" hidden title="在實體上面疊出刀心走過的路線">〰 刀路線</button>
    <span id="info" class="mut" style="font-variant-numeric:tabular-nums"></span></div>
    <div id="mres" class="mres" hidden></div>
    <input type="range" id="tl" min="0" max="${T}" step="${T / 2000}" value="0" style="margin-top:10px">
    <p class="mut" style="font-size:12px;margin:4px 0 0" id="simTip">滾輪縮放、拖曳平移（量尺寸時用右鍵），點兩下回原狀。顏色越深＝切越深；黑色＝切穿；<span style="color:#ff3355">●</span> 下刀、<span style="color:#43d9ff">○</span> 提刀。拉桿可以拖、手機可以滑。</p>`, true);
-  const cv = $('#cv'), ctx = cv.getContext('2d');
+  const cv = $('#cv'), ctx = cv.getContext('2d'), glc = $('#cvg');
   const xs = M.map(m => m[0]), ys = M.map(m => m[1]);
   let X0 = Math.min(0, ...xs), Y0 = Math.min(0, ...ys), X1 = Math.max(...xs), Y1 = Math.max(...ys);
   if (sh) { X1 = Math.max(X1, sh.L); Y1 = Math.max(Y1, sh.W) }
   const T0 = Math.abs(sm.zmin) || 2, dia = sm.dia || 1.49;
   let W, H, k, ox, oy;
-  function size() { const w = cv.clientWidth; W = cv.width = w * devicePixelRatio; k = W / (X1 - X0 + 10); H = cv.height = Math.min((Y1 - Y0 + 10) * k, innerHeight * .62 * devicePixelRatio); k = Math.min(k, H / (Y1 - Y0 + 10)); ox = (W - (X1 - X0) * k) / 2 - X0 * k; oy = (H + (Y1 - Y0) * k) / 2 + Y0 * k; cv.style.height = H / devicePixelRatio + 'px' }
+  function size() { const w = cv.clientWidth; W = cv.width = w * devicePixelRatio; k = W / (X1 - X0 + 10); H = cv.height = Math.min((Y1 - Y0 + 10) * k, innerHeight * .62 * devicePixelRatio); k = Math.min(k, H / (Y1 - Y0 + 10)); ox = (W - (X1 - X0) * k) / 2 - X0 * k; oy = (H + (Y1 - Y0) * k) / 2 + Y0 * k; cv.style.height = H / devicePixelRatio + 'px'; glc.width = cv.width; glc.height = cv.height }
   const P = (x, y) => [ox + x * k, oy - y * k];
   const col = z => { if (z >= 0) return null; const d = Math.min(1, -z / T0); if (-z >= T0 - .05) return '#05070a'; const v = Math.round(200 - 140 * d); return `rgb(${v * .85 | 0},${v * .78 | 0},${v * .55 | 0})` };
   let drawn = 0;
@@ -198,31 +429,48 @@ async function simulate(box, name, title = name) {
     const [cx, cy] = P(px, py); ctx.beginPath(); ctx.arc(cx, cy, Math.max(4, dia * k * .6), 0, 7); ctx.fillStyle = pz > 0 ? '#43d9ffaa' : '#e51e63'; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
     $('#info').textContent = `${fmtT(t)} / ${fmtT(T)}　X${px.toFixed(2)} Y${py.toFixed(2)} Z${pz.toFixed(2)}　下刀 ${EV.filter(e => e[4] === 'p' && e[3] <= t).length}/${nP}　提刀 ${EV.filter(e => e[4] === 'r' && e[3] <= t).length}/${nR}`;
   }
-  // ---- 🧊 2.5D：拖曳旋轉、滾輪／兩指縮放；深度放大顯示
-  let v3 = false, yaw = -0.45, pitch = 0.8, zoom = 1, tNow = 0, panX = 0, panY = 0;
+  // ---- 🧊 2.5D：拖曳旋轉、滾輪／兩指縮放。有 WebGL2 → 實體切削（真實比例）；沒有 → 刀路線（深度放大顯示）
+  let v3 = false, yaw = -0.45, pitch = 0.8, zoom = 1, tNow = 0, panX = 0, panY = 0, SOL, lines = false, mv = false;
   const SX = sh ? sh.L : X1, SY = sh ? sh.W : Y1, SPAN = Math.max(SX - X0, SY - Y0, 1);
   // 一開始對準有切的地方（不是整片板子），零件小也看得清楚
   const cm = M.filter(m => m[2] < 0), cxs = cm.length ? cm.map(m => m[0]) : [X0, SX], cys = cm.length ? cm.map(m => m[1]) : [Y0, SY];
   const CX = (Math.min(...cxs) + Math.max(...cxs)) / 2, CY = (Math.min(...cys) + Math.max(...cys)) / 2;
   const Z0 = Math.min(30, Math.max(1, SPAN / Math.max(1, Math.max(...cxs) - Math.min(...cxs), Math.max(...cys) - Math.min(...cys)) * 0.8)); zoom = Z0;
-  const EZ = Math.max(1, SPAN * 0.04 / T0);
+  const EZL = Math.max(1, SPAN * 0.04 / T0); let EZ = EZL;
   function prj(x, y, z) { const a = x - CX, b = y - CY, xr = a * Math.cos(yaw) - b * Math.sin(yaw), yr = a * Math.sin(yaw) + b * Math.cos(yaw), kk = k * zoom * 0.9;
     return [W / 2 + panX + xr * kk, H / 2 + panY - (yr * Math.cos(pitch) + z * EZ * Math.sin(pitch)) * kk] }
-  function render3(t) {
-    tNow = t; let n = M.findIndex(m => m[3] > t); if (n < 0) n = M.length;
-    ctx.fillStyle = '#0b0f14'; ctx.fillRect(0, 0, W, H);
-    const quad = (z, fill, stroke) => { const c = [[X0, Y0], [SX, Y0], [SX, SY], [X0, SY]].map(([x, y]) => prj(x, y, z)); ctx.beginPath(); c.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath(); if (fill) { ctx.fillStyle = fill; ctx.fill() } if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.stroke() } };
-    quad(-T0, '#3a3326', '#6b5f48');
-    for (const [x, y] of [[X0, Y0], [SX, Y0], [SX, SY], [X0, SY]]) { ctx.beginPath(); ctx.moveTo(...prj(x, y, 0)); ctx.lineTo(...prj(x, y, -T0)); ctx.strokeStyle = '#6b5f48'; ctx.stroke() }
-    quad(0, '#d9c9a355', '#d9c9a3');
-    const B = {}; // 依深度分組，一次畫一條路徑
+  function solidOn() {                                   // 第一次切到 2.5D 才建（板子：有排版就用那一片的長寬厚；沒有就用刀路範圍往外一點）
+    const g = Math.max(3, dia * 2), T = sh && sh.T > 0 ? sh.T : T0;
+    SOL = simSolid(glc, M, AR, sh ? { x0: 0, y0: 0, x1: sh.L, y1: sh.W, T, thr: sh.T > 0 ? sh.T - 0.01 : T0 - 0.05, dia, tlen: Math.max(10, dia * 6) }
+      : { x0: Math.min(...cxs) - g, y0: Math.min(...cys) - g, x1: Math.max(...cxs) + g, y1: Math.max(...cys) + g, T, thr: T0 - 0.05, dia, tlen: Math.max(10, dia * 6) }) || null;
+    EZ = SOL ? 1 : EZL;
+  }
+  function pathLines(n) {                                // 刀心路徑：依深度分組，一次畫一條
+    const B = {};
     for (let i = 1; i < n; i++) { const a = M[i - 1], b = M[i]; if (!b[4] || Math.max(a[2], b[2]) >= 0) continue; const z = Math.min(a[2], b[2]), key = -z >= T0 - .05 ? 'thr' : Math.round(-z / T0 * 6); (B[key] = B[key] || []).push(a, b) }
     for (const key in B) { ctx.beginPath(); const L = B[key]; for (let i = 0; i < L.length; i += 2) { ctx.moveTo(...prj(L[i][0], L[i][1], L[i][2])); ctx.lineTo(...prj(L[i + 1][0], L[i + 1][1], L[i + 1][2])) }
-      ctx.strokeStyle = key === 'thr' ? '#e51e63' : `hsl(${190 - key * 12},85%,${68 - key * 5}%)`; ctx.lineWidth = Math.max(1, dia * k * zoom * 0.35); ctx.lineCap = 'round'; ctx.stroke() }
-    marks3(t);
-    const m = M[Math.max(0, n - 1)]; const [cx, cy] = prj(m[0], m[1], m[2]), [tx, ty] = prj(m[0], m[1], m[2] + 6 / EZ);
-    ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(tx, ty); ctx.stroke(); ctx.beginPath(); ctx.arc(cx, cy, 4, 0, 7); ctx.fillStyle = m[2] > 0 ? '#43d9ff' : '#e51e63'; ctx.fill();
-    $('#info').textContent = `${fmtT(t)} / ${fmtT(T)}　X${m[0].toFixed(2)} Y${m[1].toFixed(2)} Z${m[2].toFixed(2)}`;
+      ctx.strokeStyle = key === 'thr' ? '#e51e63' : `hsl(${190 - key * 12},85%,${68 - key * 5}%)`; ctx.lineWidth = SOL ? Math.max(1, devicePixelRatio || 1) : Math.max(1, dia * k * zoom * 0.35); ctx.lineCap = 'round'; ctx.stroke() }
+  }
+  function render3(t) {
+    tNow = t; let n = M.findIndex(m => m[3] > t); if (n < 0) n = M.length;
+    const m = M[Math.max(0, n - 1)], nx = M[Math.min(M.length - 1, n)];
+    let px = m[0], py = m[1], pz = m[2];
+    if (nx && nx[3] > m[3]) { const f = (t - m[3]) / (nx[3] - m[3]); if (f > 0 && f < 1) { px += (nx[0] - m[0]) * f; py += (nx[1] - m[1]) * f; pz += (nx[2] - m[2]) * f } }
+    if (SOL) {                                           // 實體：材料切到 t，刀具畫在現在的位置；上面只疊記號（和刀路線）
+      SOL.show(t, { cx: W / 2 + panX, cy: H / 2 + panY, kk: k * zoom * 0.9, yaw, pitch, CX, CY, EZ, tool: [px, py, pz], moving: mv, fast: playing }); mv = false;
+      ctx.clearRect(0, 0, W, H); if (lines) pathLines(n); marks3(t);
+      if (dia * k * zoom * 0.9 < 9 * (devicePixelRatio || 1)) { const [cx, cy] = prj(px, py, pz); ctx.beginPath(); ctx.arc(cx, cy, 7 * (devicePixelRatio || 1), 0, 7); ctx.strokeStyle = pz > 0 ? '#43d9ff' : '#ff3355'; ctx.lineWidth = 1.5 * (devicePixelRatio || 1); ctx.stroke() }   // 刀太小看不到：圈起來
+    } else {
+      ctx.fillStyle = '#0b0f14'; ctx.fillRect(0, 0, W, H);
+      const quad = (z, fill, stroke) => { const c = [[X0, Y0], [SX, Y0], [SX, SY], [X0, SY]].map(([x, y]) => prj(x, y, z)); ctx.beginPath(); c.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath(); if (fill) { ctx.fillStyle = fill; ctx.fill() } if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.stroke() } };
+      quad(-T0, '#3a3326', '#6b5f48');
+      for (const [x, y] of [[X0, Y0], [SX, Y0], [SX, SY], [X0, SY]]) { ctx.beginPath(); ctx.moveTo(...prj(x, y, 0)); ctx.lineTo(...prj(x, y, -T0)); ctx.strokeStyle = '#6b5f48'; ctx.stroke() }
+      quad(0, '#d9c9a355', '#d9c9a3');
+      pathLines(n); marks3(t);
+      const [cx, cy] = prj(px, py, pz), [tx, ty] = prj(px, py, pz + 6 / EZ);
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(tx, ty); ctx.stroke(); ctx.beginPath(); ctx.arc(cx, cy, 4, 0, 7); ctx.fillStyle = pz > 0 ? '#43d9ff' : '#e51e63'; ctx.fill();
+    }
+    $('#info').textContent = `${fmtT(t)} / ${fmtT(T)}　X${px.toFixed(2)} Y${py.toFixed(2)} Z${pz.toFixed(2)}　下刀 ${EV.filter(e => e[4] === 'p' && e[3] <= t).length}/${nP}　提刀 ${EV.filter(e => e[4] === 'r' && e[3] <= t).length}/${nR}`;
   }
   // ---- 下刀／提刀位置（照 NC 一行一行算出來）
   const EV = [];
@@ -232,7 +480,12 @@ async function simulate(box, name, title = name) {
   const nP = EV.filter(e => e[4] === 'p').length, nR = EV.filter(e => e[4] === 'r').length;
   function marks2(t) { for (const e of EV) { if (e[3] > t) break; const [x, y] = P(e[0], e[1]); ctx.beginPath(); ctx.arc(x, y, e[4] === 'p' ? 3.2 : 4.5, 0, 7);
     if (e[4] === 'p') { ctx.fillStyle = '#ff3355'; ctx.fill() } else { ctx.strokeStyle = '#43d9ff'; ctx.lineWidth = 1.4; ctx.stroke() } } }
-  function marks3(t) { for (const e of EV) { if (e[3] > t) break; const [x, y] = prj(e[0], e[1], e[2]), [x2, y2] = prj(e[0], e[1], 0);
+  function marks3(t) {
+    if (SOL) { const d = devicePixelRatio || 1, q = Math.min(1, Math.max(0.45, k * zoom * 0.9 / (6 * d)));   // 實體上：下刀點、提刀點畫在板面，拉遠就縮小
+      for (const e of EV) { if (e[3] > t) break; const [x, y] = prj(e[0], e[1], 0); ctx.beginPath(); ctx.arc(x, y, (e[4] === 'p' ? 3 : 4.4) * d * q, 0, 7);
+        if (e[4] === 'p') { ctx.fillStyle = '#ff3355'; ctx.fill() } else { ctx.strokeStyle = '#43d9ff'; ctx.lineWidth = 1.4 * d * q; ctx.stroke() } }
+      return }
+    for (const e of EV) { if (e[3] > t) break; const [x, y] = prj(e[0], e[1], e[2]), [x2, y2] = prj(e[0], e[1], 0);
     ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x2, y2); ctx.strokeStyle = e[4] === 'p' ? '#ff3355' : '#43d9ff'; ctx.lineWidth = 1.5; ctx.stroke();
     ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.fillStyle = e[4] === 'p' ? '#ff3355' : '#43d9ff'; ctx.fill() } }
   // ---- 📏 量尺寸：牆面＝刀心路徑往外推刀半徑（直線用 NC 的直線、圓弧用 NC 的圓弧，不是畫面像素）
@@ -271,7 +524,7 @@ async function simulate(box, name, title = name) {
   cv.addEventListener('click', e => { if (!meas || v3) return; const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1, px = (e.clientX - r.left) * d, py = (e.clientY - r.top) * d;
     const p = [(px - ox) / k, (oy - py) / k], m = snap(p); if (!m) return; if (MP.length >= 2) MP = []; MP.push(m); render(+tl.value); measText() });
   const draw = t => v3 ? render3(t) : render(t);
-  S._sim = { P, snap, arcs: AR, ev: EV };                // 給測試用
+  S._sim = { P, snap, arcs: AR, ev: EV, prj, moves: M, dia, zmin: sm.zmin, get solid() { return SOL }, view: o => { if (o.yaw != null) yaw = o.yaw; if (o.pitch != null) pitch = o.pitch; if (o.zoom != null) zoom = o.zoom; if (o.pan) [panX, panY] = o.pan; draw(+tl.value) }, at: t => { tl.value = t; draw(+tl.value) }, size: () => [W, H] };   // 給測試用
   // ---- 2D 也可以縮放平移：滾輪（以游標為中心）、右鍵／中鍵拖曳（沒開量尺寸時左鍵也可以），點兩下回原狀
   const re2 = () => { stock(); img = null; drawn = 0; render(+tl.value) };
   cv.addEventListener('wheel', e => { if (v3) return; e.preventDefault(); const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1, mx = (e.clientX - r.left) * d, my = (e.clientY - r.top) * d;
@@ -289,22 +542,27 @@ async function simulate(box, name, title = name) {
   cv.onpointermove = e => { if (!v3 || !drag || !pts.has(e.pointerId)) return; pts.set(e.pointerId, [e.clientX, e.clientY]);
     if (pts.size === 2) { const d = Math.hypot(...[...pts.values()].reduce((a, b) => [a[0] - b[0], a[1] - b[1]])); if (drag.d) zoom = Math.min(60, Math.max(.3, drag.zoom * d / drag.d)) }
     else if (drag.pan) { const r = devicePixelRatio || 1; panX = drag.px + (e.clientX - drag.x) * r; panY = drag.py + (e.clientY - drag.y) * r }      // 右鍵（或中鍵、Shift）：平移
-    else { yaw = drag.yaw + (e.clientX - drag.x) * 0.008; pitch = Math.min(1.45, Math.max(0, drag.pitch + (e.clientY - drag.y) * 0.006)) }   // 左鍵：旋轉
-    render3(tNow) };
+    else { yaw = drag.yaw + (e.clientX - drag.x) * 0.008; pitch = Math.min(SOL ? 1.3 : 1.45, Math.max(0, drag.pitch + (e.clientY - drag.y) * 0.006)) }   // 左鍵：旋轉
+    mv = true; render3(tNow) };
   cv.onpointerup = cv.onpointercancel = e => { pts.delete(e.pointerId); if (!pts.size) drag = null };
   cv.onwheel = e => { if (!v3) return; e.preventDefault(); const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1, mx = (e.clientX - r.left) * d - W / 2, my = (e.clientY - r.top) * d - H / 2;   // 以游標為中心縮放
-    const z1 = Math.min(60, Math.max(.3, zoom * wheelK(e))), f = z1 / zoom; panX = mx - (mx - panX) * f; panY = my - (my - panY) * f; zoom = z1; render3(tNow) };
+    const z1 = Math.min(60, Math.max(.3, zoom * wheelK(e))), f = z1 / zoom; panX = mx - (mx - panX) * f; panY = my - (my - panY) * f; zoom = z1; mv = true; render3(tNow) };
   $$('#vm button').forEach(b => b.onclick = () => { v3 = b.dataset.v === '3'; $$('#vm button').forEach(x => x.classList.toggle('on', x === b));
-    $('#simTip').textContent = v3 ? `左鍵拖曳旋轉、右鍵拖曳平移、滾輪縮放（手機：兩指縮放），點兩下回原狀。深度放大 ${EZ.toFixed(0)} 倍顯示；藍→深藍＝越切越深，紅＝切穿。` : '顏色越深＝切越深；黑色＝切穿。拉桿可以拖、手機可以滑。';
+    if (v3 && SOL === undefined) solidOn();
+    const so = v3 && !!SOL; glc.hidden = !so; cv.classList.toggle('over', so); $('#tpl').hidden = !so; if (so) pitch = Math.min(pitch, 1.3);
+    $('#simTip').textContent = !v3 ? '顏色越深＝切越深；黑色＝切穿。拉桿可以拖、手機可以滑。'
+      : SOL ? '左鍵拖曳旋轉、右鍵拖曳平移、滾輪縮放（手機：兩指縮放），點兩下回原狀。照 NC 一刀一刀把材料切掉（真實比例）：越深顏色越深，黑色＝切穿；圓柱＝刀具，紅點＝下刀、藍點＝提刀。'
+        : `左鍵拖曳旋轉、右鍵拖曳平移、滾輪縮放（手機：兩指縮放），點兩下回原狀。深度放大 ${EZ.toFixed(0)} 倍顯示；藍→深藍＝越切越深，紅＝切穿。（這台不支援 WebGL2，只能顯示刀路線）`;
     if (!v3) { stock(); img = null; drawn = 0 } draw(+tl.value) });
+  $('#tpl').onclick = () => { lines = !lines; $('#tpl').classList.toggle('on', lines); draw(+tl.value) };
   size(); stock(); render(0);
   let playing = false, spd = 40, lastTs = 0, raf = 0;
   const tl = $('#tl');
   tl.oninput = () => { playing = false; $('#play').textContent = '▶ 播放'; draw(+tl.value) };
   $$('#spd button').forEach(b => b.onclick = () => { spd = +b.dataset.s; $$('#spd button').forEach(x => x.classList.toggle('on', x === b)) });
   function loop(ts) { if (!playing) return; const dt = lastTs ? (ts - lastTs) / 1000 : 0; lastTs = ts; let t = +tl.value + dt * spd; if (t >= T) { t = T; playing = false; $('#play').textContent = '▶ 播放' } tl.value = t; draw(t); raf = requestAnimationFrame(loop) }
-  $('#play').onclick = () => { playing = !playing; $('#play').textContent = playing ? '⏸ 暫停' : '▶ 播放'; if (playing) { if (+tl.value >= T) { tl.value = 0; if (!v3) stock() } lastTs = 0; raf = requestAnimationFrame(loop) } };
-  S.simStop = () => { playing = false; cancelAnimationFrame(raf); S.simStop = null };
+  $('#play').onclick = () => { playing = !playing; $('#play').textContent = playing ? '⏸ 暫停' : '▶ 播放'; if (playing) { if (+tl.value >= T) { tl.value = 0; if (!v3) stock() } lastTs = 0; raf = requestAnimationFrame(loop) } else if (v3) draw(+tl.value) };
+  S.simStop = () => { playing = false; cancelAnimationFrame(raf); S.simStop = null; if (SOL) SOL.free() };
 }
 
 /* ------------------------------------------------------------ 🧊 3D 看方向、選底面 */

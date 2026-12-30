@@ -154,6 +154,16 @@ try:
     check('上傳 DXF＋選區域', ok)
     ck = call('/api/check?box=out&name=' + urllib.parse.quote(sv['saved'])) if sv.get('ok') else {}
     check('🔎 檢查資料夾裡的 NC', ck.get('ok') and ck.get('problems') == [] and ck.get('lines', 0) > 100, ck)
+    def raw(path):
+        with op.open(urllib.request.Request(f'http://127.0.0.1:{port}{path}'), timeout=20) as r2: return r2.read(), dict(r2.headers)
+    rr2 = call('/api/run', body, {'Content-Type': 'application/json'})
+    fb, fh = raw('/api/file?box=mem&name=' + urllib.parse.quote(rr2['id'] + '/0'))
+    check('⬇ 下載還沒存檔的 NC：伺服器有給真正的檔名（.NC）', urllib.parse.unquote(fh.get('Content-Disposition', '')).endswith(rr2['result']['sheets'][0]['file']) and rr2['result']['sheets'][0]['file'].endswith('.NC') and b'M30' in fb[-80:], fh.get('Content-Disposition'))
+    demos = sorted(f.name for f in (tmp / 'app' / 'demo').glob('*.STEP'))
+    db, _ = raw('/api/demo?name=' + urllib.parse.quote(demos[-1])) if demos else (b'', {})
+    try: raw('/api/demo?name=' + urllib.parse.quote('../web.py')); bad_demo = True
+    except urllib.error.HTTPError as ex: bad_demo = ex.code != 404
+    check('🧪 測試檔：兩個都在、讀得到、不能拿別的檔', len(demos) == 2 and db[:12] == b'ISO-10303-21' and not bad_demo, (demos, db[:12]))
     import upd
     check('線上更新：倉庫格式', upd.clean_repo('https://github.com/tpc20001/PlateCut.git') == 'tpc20001/PlateCut' and upd.clean_repo('x y') == '')
     try:

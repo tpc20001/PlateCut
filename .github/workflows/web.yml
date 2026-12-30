@@ -21,6 +21,8 @@ jobs:
         run: python tests/test_web.py
       - name: 網頁測試（真的 Pyodide）＋截圖
         run: mkdir -p shots && python tests/test_web.py --pyodide --shots shots
+      - name: 電腦版畫面測試（🧪 測試檔、下載檔名、2.5D 實體模擬）
+        run: python tests/test_desktop.py --shots shots
       - name: 做網站
         run: python build/make_web.py site
       - uses: actions/upload-artifact@v4

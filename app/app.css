@@ -62,6 +62,7 @@ table.t td.n{text-align:right;font-variant-numeric:tabular-nums}
 .mbox{background:var(--panel);border:1px solid var(--bd2);border-radius:16px;width:min(1100px,100%);max-height:100%;overflow:auto;padding:14px;position:relative}
 .mbox .x{position:absolute;right:10px;top:8px;background:none;border:0;color:var(--tx);font-size:22px;cursor:pointer}
 canvas.sim{width:100%;background:#0b0f14;border-radius:10px;display:block;touch-action:none}
+.simw{position:relative}.simw canvas.simg{position:absolute;left:0;top:0;width:100%;height:100%;background:#0b0f14;border-radius:10px}.simw canvas.sim{position:relative}canvas.sim.over{background:transparent}
 input[type=range]{width:100%;accent-color:var(--acc);padding:0}
 .mut{color:var(--sub)}.r{text-align:right}
 .login{max-width:340px;margin:12vh auto;text-align:center}
@@ -116,3 +117,4 @@ details.ag summary{cursor:pointer;padding:6px 2px;list-style-position:inside}
 .mres{margin-top:8px;padding:8px 12px;border-radius:10px;background:#ffd40014;border:1px solid #ffd40055;font-size:13.5px;line-height:1.7;font-variant-numeric:tabular-nums}
 #meas.on{background:#ffd400;color:#111}
 .lk.on{background:#45d48333;border-color:#45d483}
+.demos{display:grid;gap:8px;margin-top:6px}.demos .b{text-align:left;padding:12px 14px}

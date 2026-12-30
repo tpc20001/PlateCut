@@ -31,9 +31,31 @@ def check(name, cond, info=''):
     global ok_all
     print(('  [PASS] ' if cond else '  [FAIL] ') + name + (f'  ({info})' if info and not cond else '')); ok_all = ok_all and bool(cond)
 
+# 2.5D 實體模擬的檢查（在瀏覽器裡跑）：高度圖照 NC 切、往回拉會復原、畫面顏色對
+SOLID_JS = """() => {
+  const sm = S._sim, s = sm.solid; if (!s) return { gl: false };
+  const T = +document.querySelector('#tl').max, M = sm.moves, r = sm.dia / 2, end = M[M.length - 1], out = { gl: true, ncz: sm.zmin };
+  const scan = f => { const g = s.grid; for (let y = g.y0 + g.cs; y < g.y1; y += g.cs * 3) for (let x = g.x0 + g.cs; x < g.x1; x += g.cs * 3) f(x, y, s.h(x, y)) };
+  sm.view({ zoom: 1, pitch: 0, yaw: 0, pan: [0, 0] }); out.csFar = s.grid.cs;
+  sm.at(0); out.c0 = 0; scan((x, y, h) => { if (h < 0) out.c0++ });
+  sm.at(T); out.full = 0; scan((x, y, h) => { if (h < 0) out.full++ });
+  sm.at(T * 0.3); out.part = 0; scan((x, y, h) => { if (h < 0) out.part++ });
+  sm.at(0); out.back = 0; scan((x, y, h) => { if (h < 0) out.back++ });
+  sm.view({ zoom: 6 }); sm.at(T); const g = s.grid; out.csNear = g.cs; out.zmin = 0; out.thr = 0; out.top = 0;
+  let pt = null, ph = null; const [W, H] = sm.size(), far = (x, y) => { const q = sm.prj(x, y, 0); return Math.hypot(x - end[0], y - end[1]) > 4 && q[0] > 8 && q[0] < W - 8 && q[1] > 8 && q[1] < H - 8 };   // 在畫面裡、離刀遠一點
+  const flat = (x, y, v) => [-4, 0, 4].every(i => [-4, 0, 4].every(j => { const h = s.h(x + i * g.cs, y + j * g.cs); return h !== null && (v === 0 ? h === 0 : h <= v) }));
+  scan((x, y, h) => { if (h < out.zmin) out.zmin = h; if (h === 0) { out.top++; if (!pt && far(x, y) && flat(x, y, 0)) pt = [x, y] } else if (h <= sm.zmin + 0.01) { out.thr++; if (!ph && far(x, y) && flat(x, y, sm.zmin + 0.01)) ph = [x, y] } });
+  out.n = 0; out.miss = 0;
+  for (let i = 1; i < M.length; i++) { const a = M[i - 1], b = M[i]; if (!b[4] || a[2] >= 0 || b[2] >= 0) continue; const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy); if (L < 1e-6) continue;
+    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, z = Math.max(a[2], b[2]), e = r - 1.6 * g.cs;
+    for (const k of [-1, 0, 1]) { const h = s.h(mx - dy / L * e * k, my + dx / L * e * k); if (h === null) continue; out.n++; if (h > z + 0.011) out.miss++ } }
+  const col = p => { if (!p) return null; const q = sm.prj(p[0], p[1], 0); return s.px(q[0], q[1]) };
+  out.ctop = col(pt); out.cthr = col(ph);
+  return out }"""
+
 from playwright.sync_api import sync_playwright
 with sync_playwright() as p:
-    b = p.chromium.launch()
+    b = p.chromium.launch(args=['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'])      # 沒有顯示卡的測試機也要有 WebGL2（2.5D 實體）
     for W, H_, tag in ((1280, 900, 'pc'), (390, 844, 'phone')):
         pg = b.new_page(viewport={'width': W, 'height': H_}, accept_downloads=True)
         errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
@@ -70,7 +92,23 @@ with sync_playwright() as p:
         check(f'[{tag}] 下載 NC', d.suggested_filename.endswith('.NC') and 'M30' in nc and '(' not in nc and 'G28' not in nc, d.suggested_filename)
         pg.click('[data-sim="0"]'); pg.wait_for_selector('#cv', timeout=30000); pg.click('#vm button[data-v="3"]'); pg.wait_for_timeout(300)
         if SHOTS: pg.screenshot(path=f'{SHOTS}/web_{tag}_sim.png')
-        check(f'[{tag}] 模擬（2.5D）', pg.locator('#cv').count() == 1); pg.keyboard.press('Escape')
+        check(f'[{tag}] 模擬（2.5D）', pg.locator('#cv').count() == 1)
+        so = pg.evaluate(SOLID_JS)
+        check(f'[{tag}] 2.5D 實體：這個瀏覽器有 WebGL2', so.get('gl'), so)
+        if so.get('gl'):
+            check(f'[{tag}] 2.5D 實體：一開始整片沒切、放完有切穿、沒有切得比 NC 更深', so['c0'] == 0 and so['thr'] > 20 and so['top'] > so['thr'] and so['zmin'] >= so['ncz'] - 1e-6, so)
+            check(f'[{tag}] 2.5D 實體：刀走過的地方都有切到（照刀徑，{so["n"]} 個點）', so['n'] > 200 and so['miss'] == 0, so)
+            check(f'[{tag}] 2.5D 實體：畫出來的顏色對（沒切＝板材色、切穿＝深色）', so['ctop'] and so['cthr'] and max(abs(a - b) for a, b in zip(so['ctop'][:3], (217, 201, 163))) <= 6 and max(so['cthr'][:3]) <= 30, (so['ctop'], so['cthr']))
+            check(f'[{tag}] 2.5D 實體：往回拉會把材料補回來、拉近會自動變細', so['back'] == 0 and 0 < so['part'] < so['full'] and so['csNear'] < so['csFar'] * 0.6, so)
+            pg.click('#tpl'); pg.wait_for_timeout(150); check(f'[{tag}] 2.5D 實體：〰 刀路線 可以開', pg.locator('#tpl.on').count() == 1 and not errs, errs[:2])
+        pg.keyboard.press('Escape')
+        # 沒有 WebGL2 的機器：2.5D 退回刀路線，不能壞掉
+        pg.evaluate("(() => { const P = HTMLCanvasElement.prototype; P._gc = P.getContext; P.getContext = function (t, ...a) { return t === 'webgl2' ? null : P._gc.call(this, t, ...a) } })()")
+        pg.click('[data-sim="0"]'); pg.wait_for_selector('#cv', timeout=30000); pg.click('#vm button[data-v="3"]'); pg.wait_for_timeout(300)
+        nogl = pg.evaluate("({ solid: S._sim.solid, tpl: document.querySelector('#tpl').hidden, tip: document.querySelector('#simTip').textContent })")
+        pg.evaluate("S._sim.at(+document.querySelector('#tl').max)"); pg.wait_for_timeout(150)
+        check(f'[{tag}] 2.5D：沒有 WebGL2 時退回刀路線', nogl['solid'] is None and nogl['tpl'] and '刀路線' in nogl['tip'] and not errs, (nogl, errs[:2]))
+        pg.evaluate("(() => { const P = HTMLCanvasElement.prototype; P.getContext = P._gc })()"); pg.keyboard.press('Escape')
         pg.click('.pcard [data-rm="2"]'); pg.click('.pcard [data-rm="1"]'); pg.click('#goNC'); pg.wait_for_selector('#fillCap', timeout=30000); pg.click('#fillCap')
         pg.wait_for_function("!document.querySelector('#fillCap')", timeout=30000)
         check(f'[{tag}] 💡 還能多放 → 改成放滿', int(pg.eval_on_selector('[data-q="0"]', 'e => e.value')) > 10)

@@ -48,6 +48,7 @@ function pWork() {
   const f = S.form, tools = S.cfg.tools, mats = S.cfg.materials, m = curMat();
   $('#main').innerHTML = `<h1>🛠 加工</h1>
   <div class="card"><div class="drop" id="drop"><b>📥 把 STEP／DXF 拖進來</b>或點這裡選檔案（可以一次很多個）<input id="fi" type="file" accept=".step,.stp,.STEP,.STP,.dxf,.DXF" multiple hidden></div>
+    <div class="row" style="margin-top:8px;justify-content:flex-end"><button class="b sm" id="demoBtn" title="用範例檔試試看">🧪 測試檔</button></div>
     <div class="parts" id="parts"></div>
     <div class="row" style="margin-top:10px" id="setsRow"></div></div>
   <div class="card"><h2>📐 板材（每次都要填）</h2><div class="row">
@@ -79,6 +80,9 @@ function pWork() {
   <div id="res" style="margin-top:14px"></div>`;
   const drop = $('#drop'), fi = $('#fi');
   drop.onclick = () => fi.click(); fi.onchange = () => upload([...fi.files]);
+  $('#demoBtn').onclick = () => demoPick(async f => { const b = $('#demoBtn'); if (b) b.disabled = true;
+    try { const r = await fetch('/api/demo?name=' + encodeURIComponent(f), { headers: { 'X-PC-Token': LS.get('tok', '') } }); if (!r.ok) throw new Error(r.status); await upload([new File([await r.blob()], f)]) } catch (e) { toast('❌ 測試檔讀不到', 4000) }
+    const b2 = $('#demoBtn'); if (b2) b2.disabled = false });
   drop.ondragover = e => { e.preventDefault(); drop.classList.add('hot') }; drop.ondragleave = () => drop.classList.remove('hot');
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove('hot'); upload([...e.dataTransfer.files]) };
   for (const [id, k] of [['sL', 'L'], ['sW', 'W'], ['sT', 'T'], ['sp', 'spacing'], ['mg', 'margin']]) $('#' + id).oninput = e => { f[k] = e.target.value; needMark() };
@@ -232,6 +236,15 @@ async function saveRes(ref) {
 }
 
 /* ------------------------------------------------------------ 檔案按鈕（模擬、下載、隨身碟、傳到…） */
+/* 還沒存檔的結果（box＝mem）是用「工作編號/第幾片」在找，檔名要另外拿：伺服器回的檔名 → 這一片的 NC 檔名 → 補 .NC */
+function memName(ref) { const s = S.res && S.res.result.sheets[+String(ref).split('/')[1]]; return s ? (s.saved || s.file) : '' }
+function dlName(r, box, name) {
+  const m = /filename\*=UTF-8''([^;]+)/i.exec(r.headers.get('Content-Disposition') || ''); let fn = '';
+  try { fn = m ? decodeURIComponent(m[1]) : '' } catch (e) { }
+  fn = fn || (box === 'mem' ? memName(name) : name) || 'PlateCut';
+  fn = fn.split(/[\\/]/).pop();
+  return /\.[A-Za-z0-9]{1,6}$/.test(fn) ? fn : fn + '.NC';
+}
 function fileBtns(box, name) {
   return `<div class="row" style="margin-top:8px" data-fb="${esc(box)}" data-fn="${esc(name)}">
     ${box === 'mem' ? '<button class="b acc" data-a="save">💾 存檔</button>' : ''}<button class="b" data-a="sim">▶ 模擬</button>${box === 'mem' ? '' : '<button class="b" data-a="chk">🔎 檢查</button>'}<button class="b" data-a="dl">⬇ 下載</button>
@@ -240,12 +253,13 @@ function fileBtns(box, name) {
 function bindFileBtns(root) {
   $$('[data-fb] button', root).forEach(b => b.onclick = async () => {
     const w = b.closest('[data-fb]'); let box = w.dataset.fb, name = w.dataset.fn; const a = b.dataset.a;
-    if (a === 'sim') return simulate(box, name);
+    if (a === 'sim') return simulate(box, name, (box === 'mem' && memName(name)) || name);
     if (a === 'chk') { const j = await api(`/api/check?box=${box}&name=${encodeURIComponent(name)}`); if (!j.ok) return toast('❌ ' + j.message, 5000);
       return modal(`<h2>🔎 ${esc(name)}</h2><p class="mut">${j.lines} 行　⏱ 約 ${fmtT(j.time_s)}　最深 Z${j.zmin}</p>` + (j.problems.length ? j.problems.map(p => `<div class="msg ${/沒有回到起點/.test(p) ? 'w' : 'e'}">${esc(p)}${/沒有回到起點/.test(p) ? '（挖槽的來回掃可以忽略；外框、孔一定要回到起點）' : ''}</div>`).join('') : '<div class="msg ok">✅ 圓弧都對、每一圈都有回到起點、結尾 M5／M30、沒有中文、括號和 G28</div>')) }
     if (box === 'mem' && a !== 'dl') {          // 存檔／隨身碟／傳到裝置：先存進 NC輸出（＋同名 JPG）
       const sv = await saveRes(name); if (!sv) return; if (a === 'save') return; box = 'out'; name = sv }
-    if (a === 'dl') { const u = `/api/file?box=${box}&name=${encodeURIComponent(name)}`; const r = await fetch(u, { headers: { 'X-PC-Token': LS.get('tok', '') } }); const bl = await r.blob(); const l = document.createElement('a'); l.href = URL.createObjectURL(bl); l.download = name; l.click(); return }
+    if (a === 'dl') { const u = `/api/file?box=${box}&name=${encodeURIComponent(name)}`; const r = await fetch(u, { headers: { 'X-PC-Token': LS.get('tok', '') } }); if (!r.ok) return toast('❌ 下載失敗（HTTP ' + r.status + '）', 5000);
+      const bl = await r.blob(); const l = document.createElement('a'); l.href = URL.createObjectURL(bl); l.download = dlName(r, box, name); document.body.appendChild(l); l.click(); setTimeout(() => { URL.revokeObjectURL(l.href); l.remove() }, 2000); return }
     if (a === 'usb') { const j = await api('/api/usb', { json: { box, name } }); return toast(j.ok ? '💾 已存到 ' + j.saved : '❌ ' + j.message, 4000) }
     if (a === 'send') return sendDlg(box, name);
   });

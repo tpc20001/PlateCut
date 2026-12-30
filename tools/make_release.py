@@ -19,7 +19,10 @@ OK_EXT = ('.py', '.json', '.md', '.txt', '.css', '.js', '.html', '.png', '.ico',
 
 def app_version(): return re.search(r"APP_VERSION\s*=\s*'([^']+)'", (APP / 'app.py').read_text(encoding='utf-8')).group(1)
 def launcher_version(): return int(re.search(r'LAUNCHER_VERSION\s*=\s*(\d+)', (ROOT / 'build' / 'launcher.py').read_text(encoding='utf-8')).group(1))
-def app_files(): return sorted(f for f in APP.iterdir() if f.is_file() and f.suffix.lower() in OK_EXT)
+def app_files():
+    """app 底下的程式檔＋ app/demo 的測試檔（🧪 測試檔按鈕用）."""
+    return sorted(f for f in APP.iterdir() if f.is_file() and f.suffix.lower() in OK_EXT) + sorted((APP / 'demo').glob('*.STEP'))
+def arc(f): return f.relative_to(APP).as_posix()
 
 
 def sha(p):
@@ -49,7 +52,7 @@ def main():
     zp = out / f'PC_V{ver}.zip'
     with zipfile.ZipFile(zp, 'w', zipfile.ZIP_DEFLATED) as zf:
         zf.writestr('manifest.json', json.dumps({'version': ver, 'requires_launcher': 1}))
-        for f in app_files(): zf.write(f, 'app/' + f.name)
+        for f in app_files(): zf.write(f, 'app/' + arc(f))
     kp = out / f'PlateCut_Kit_V{ver}.zip'
     with zipfile.ZipFile(kp, 'w', zipfile.ZIP_DEFLATED) as zf:
         for f in kit_files(): zf.write(f, 'PlateCut_Kit/' + f.relative_to(ROOT).as_posix())
@@ -62,7 +65,7 @@ def main():
         fp = out / f'PlateCut_Full_V{ver}.zip'
         with zipfile.ZipFile(fp, 'w', zipfile.ZIP_DEFLATED) as zf:
             zip_dir(zf, d, 'PlateCut/')
-            for f in app_files(): zf.write(f, 'PlateCut/app/' + f.name)
+            for f in app_files(): zf.write(f, 'PlateCut/app/' + arc(f))
             zf.write(ROOT / 'PlateCut.ico', 'PlateCut/PlateCut.ico')
             for n in ('UPDATE', 'LOG', 'Data'): zf.writestr(f'PlateCut/{n}/', '')
         files.update(shell=sp, full=fp)

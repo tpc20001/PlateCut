@@ -74,7 +74,7 @@ check('STEP 整圓（圓盤＋圓孔）', okd is True, okd)
 # 不能有「頭尾幾乎同一點」的 G2/G3（控制器會切整圈＝吃進零件）：測試檔所有零件都要沒問題
 pbs = []
 for dmf in ('AO01A-20250106.STEP', 'AN01-bakelite-plates-20261231.STEP'):
-    rdm = E('load', {'name': dmf}, (HERE / 'demo' / dmf).read_bytes())
+    rdm = E('load', {'name': dmf}, (HERE.parent / 'app' / 'demo' / dmf).read_bytes())
     for T in sorted({p['thickness'] for p in rdm['parts']}):
         for od in ('feature', 'layer'):
             xx = E('run', dict(job, parts=[{'id': p['id'], 'qty': p['qty']} for p in rdm['parts'] if p['thickness'] == T], sheet={'L': 380, 'W': 300, 'T': T}, cam={'order': od}))
