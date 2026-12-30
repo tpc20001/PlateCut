@@ -55,7 +55,8 @@ function pWork() {
     <label class="f">寬 Y（mm）<input id="sW" inputmode="decimal" value="${esc(f.W)}" placeholder="例 80"></label>
     <label class="f">厚（mm）<input id="sT" class="lk" data-lg="t" inputmode="decimal" value="${esc(f.T)}" placeholder="自動" ${f.T ? 'readonly' : ''}></label><button class="b sm lkb" data-lg="t" title="解鎖／鎖住板厚">${f.T ? '🔒' : '🔓'}</button>
     <label class="ck"><input type="checkbox" id="sFree" ${f.free !== false ? 'checked' : ''}>⟳ 自由旋轉（盡量塞）</label></div>
-    <div class="sec">挖槽方式</div>${pkPicker(f.pocket)}<div class="row">
+    <div class="sec">挖槽方式</div>${pkPicker(f.pocket)}
+    <div class="sec">切削順序</div><div class="seg" id="fOrd"><button data-o="feature" class="${f.order !== 'layer' ? 'on' : ''}">一個一個切到底</button><button data-o="layer" class="${f.order === 'layer' ? 'on' : ''}">一層一層</button></div><div class="row">
     <span class="mut" style="font-size:12.5px">零點：左下角；Z0＝零件頂面</span></div></div>
   <div class="card"><h2>🔧 刀具與材料</h2><div class="row">
     <label class="f">刀具<select id="tool">${tools.map(t => `<option value="${esc(t.id)}" ${t.id === f.tool ? 'selected' : ''}>${esc(t.id)} ${esc(t.name)}（Ø${t.dia}）</option>`).join('')}</select></label>
@@ -82,6 +83,7 @@ function pWork() {
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove('hot'); upload([...e.dataTransfer.files]) };
   for (const [id, k] of [['sL', 'L'], ['sW', 'W'], ['sT', 'T'], ['sp', 'spacing'], ['mg', 'margin']]) $('#' + id).oninput = e => { f[k] = e.target.value; needMark() };
   $('#sFree').onchange = e => { f.free = e.target.checked };
+  $$('#fOrd button').forEach(b => b.onclick = () => { f.order = b.dataset.o; $$('#fOrd button').forEach(x => x.classList.toggle('on', x === b)) });
   $$('#fPk button').forEach(b => b.onclick = () => { f.pocket = b.dataset.pk; $$('#fPk button').forEach(x => x.classList.toggle('on', x === b)) });
   $('#rot').onchange = e => f.rot = e.target.checked;
   $('#tool').onchange = e => { f.tool = e.target.value; f.ov = null; pWork() };
@@ -160,7 +162,7 @@ async function runJob(extra) {
   if (!(sheet.L > 0 && sheet.W > 0)) { needMark(); return toast('板材的長、寬要填') }
   const trim = { mode: S.trim };
   if (S.trim === 'manual') trim.paths = S.draw;
-  const body = { parts: S.parts.map(p => ({ id: p.id, qty: p.qty, rot90: true })), sets: f.sets, free_rot: f.free !== false, tsize: f.tsize || {}, cam: { pocket: f.pocket || 'offset' }, sheet, tool: f.tool, mat: f.mat, mat_override: readMatSafe(),
+  const body = { parts: S.parts.map(p => ({ id: p.id, qty: p.qty, rot90: true })), sets: f.sets, free_rot: f.free !== false, tsize: f.tsize || {}, cam: { pocket: f.pocket || 'offset', order: f.order === 'layer' ? 'layer' : 'feature' }, sheet, tool: f.tool, mat: f.mat, mat_override: readMatSafe(),
     spacing: num(f.spacing), margin: num(f.margin), allow_rotate: f.rot, trim };
   Object.assign(body, extra || {});
   const m = $('#runMsg'); if (m) m.textContent = '計算中…';
@@ -185,7 +187,7 @@ function drawRes() {
     ${!probs.length && r.sheets.length ? '<div class="msg ok">✅ 檢查過：每一圈都有回到起點、圓弧都對、結尾 Z25／M5／M30、沒有中文和 G28</div>' : ''}</div>`;
   h += r.sheets.length ? viewBar() + '<div class="sheets">' : '';
   for (const s of r.sheets) {
-    h += `<div class="card sheet"><div class="row" style="justify-content:space-between"><h2 style="margin:0">第 ${s.index} 片${s.tlabel ? `　<span class="tg">${s.tlabel}</span>` : ''}${s.L ? `　<span class="mut" style="font-size:13px" title="拖排版圖右上角的紅點可以改">板 ${+s.L.toFixed(1)}×${+s.W.toFixed(1)}</span>` : ''}　<span class="mut" style="font-size:13px">${s.count} 個，利用率 ${s.util}%${s.trim ? `，✂ ${esc(s.trim.kind)}${s.trim.left ? `，剩下 ${s.trim.left[0]} × ${s.trim.left[1]} 的方料` : ''}` : ''}</span></h2>
+    h += `<div class="card sheet"><div class="row" style="justify-content:space-between"><h2 style="margin:0">第 ${s.index} 片${s.tlabel ? `　<span class="tg">${s.tlabel}</span>` : ''}${s.L ? `　<span class="mut" style="font-size:13px" title="拖排版圖右上角的紅點可以改">板 ${+s.L.toFixed(1)}×${+s.W.toFixed(1)}</span>` : ''}　<button class="b sm lk${sheetLocked(s, j.sheet) ? ' on' : ''}" data-lk="${s.index - 1}" title="鎖定這片：大小固定，改後面的片不會動到它">${sheetLocked(s, j.sheet) ? '🔒 已鎖定' : '🔓 鎖定'}</button>　<span class="mut" style="font-size:13px">${s.count} 個，利用率 ${s.util}%${s.trim ? `，✂ ${esc(s.trim.kind)}${s.trim.left ? `，剩下 ${s.trim.left[0]} × ${s.trim.left[1]} 的方料` : ''}` : ''}</span></h2>
       <span class="mut">⏱ ${fmtT(s.stats.time_s)}</span></div>
       <div style="margin:8px 0">${sheetSvg(s, j.sheet)}</div>
       ${S.trim === 'manual' ? `<div class="row" style="margin-bottom:8px"><button class="b sm" data-draw="${s.index}">✏ 畫裁切線</button><button class="b sm" data-undo="${s.index}">↶ 退一點</button><button class="b sm acc" data-apply="${s.index}">✔ 套用（自動貼近拉直）</button><span class="mut" style="font-size:12.5px">從板邊外面開始點，只能水平／垂直，最後點到板邊外面</span></div>` : ''}
@@ -204,9 +206,12 @@ function drawRes() {
   $$('[data-undo]').forEach(b => b.onclick = () => { const k = b.dataset.undo; (S.draw[k] || []).pop(); drawRes() });
   $$('[data-apply]').forEach(b => b.onclick = () => { S.drawing = null; runJob() });
   bindViewBar(drawRes); $$('svg[data-sheet]').forEach(svgNav);
-  $$('svg[data-sheet]').forEach(sv => sheetResize(sv, (T, L, W, el) => { const f = S.form; f.tsize = Object.assign({}, f.tsize); if (L) f.tsize[T] = [L, W]; else delete f.tsize[T]; countdown(el.closest('.sheet'), runJob) }));
+  $$('svg[data-sheet]').forEach(sv => sheetResize(sv, (T, L, W, el) => { setSheetSize(S.form, T, +(el.querySelector('.rh') || { dataset: {} }).dataset.gi || 0, L, W); countdown(el.closest('.sheet'), runJob) }));
+  $$('[data-lk]').forEach(b => b.onclick = () => { const s = r.sheets[+b.dataset.lk], f = S.form, k = sheetKey(s, j.sheet); f.tlock = Object.assign({}, f.tlock);
+    if (f.tlock[k]) delete f.tlock[k]; else { f.tlock[k] = true; if (s.L) setSheetSize(f, s.T || j.sheet.T, s.gi || 0, s.L, s.W) }   // 鎖定：把現在的大小記下來，之後不管改別片都不會動到它
+    drawRes() });
   const setSize = (T, L, W) => { const f = S.form; f.tsize = Object.assign({}, f.tsize); if (L) f.tsize[T] = [L, W]; else delete f.tsize[T] };
-  $$('[data-er]', box || document).forEach(b => b.onclick = () => { const k = +b.dataset.er, s = r.sheets[k]; editRange(s, j.sheet, (T, L, W) => { setSize(T, L, W); const c = $$('.sheet')[k]; c.scrollIntoView({ block: 'center' }); countdown(c, runJob) }) });
+  $$('[data-er]', box || document).forEach(b => b.onclick = () => { const k = +b.dataset.er, s = r.sheets[k]; if (sheetLocked(s, j.sheet)) return toast('🔒 這片已鎖定，先解鎖才能改'); editRange(s, j.sheet, (T, L, W) => { setSheetSize(S.form, T, s.gi || 0, L, W); const c = $$('.sheet')[k]; c.scrollIntoView({ block: 'center' }); countdown(c, runJob) }) });
   $$('svg[data-sheet]').forEach(svg => svg.onpointerdown = e => {
     const k = svg.dataset.sheet; if (S.drawing !== k) return;
     const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; const q = pt.matrixTransform(svg.getScreenCTM().inverse());

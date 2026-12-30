@@ -81,7 +81,7 @@ function loadForm(d) {
   S.cfg = { tools: LS.get('tools', d.tools), materials: d.materials, presets: Object.assign({}, d.presets, LS.get('presets', {})), cam: d.cam };
   return f;
 }
-function saveForm() { const f = S.form; LS.set('form', { L: f.L, W: f.W, margin: f.margin, spacing: f.spacing, tool: f.tool, mat: f.mat, trim: f.trim, rot: f.rot, pocket: f.pocket }) }
+function saveForm() { const f = S.form; LS.set('form', { L: f.L, W: f.W, margin: f.margin, spacing: f.spacing, tool: f.tool, mat: f.mat, trim: f.trim, rot: f.rot, pocket: f.pocket, order: f.order }) }
 function curTool() { return S.cfg.tools.find(t => t.id === S.form.tool) || S.cfg.tools[0] }
 function curMat() { return Object.assign({}, S.cfg.presets[`${curTool().id}|${S.form.mat}`] || { rpm: 24000, feed: 600, plunge: 200, step: 0.5 }, S.form.matOv || {}) }
 
@@ -105,6 +105,7 @@ function drawSet() {
     </div>
     ${S.cfg.presets[`${tl.id}|${f.mat}`] ? '' : `<div class="msg w" style="margin-top:8px">這支刀＋${esc(f.mat)}還沒有參數：按 🔒 解鎖、填好，再按 💾 存成預設</div>`}
     <div class="sec">挖槽方式</div>${pkPicker(f.pocket)}
+    <div class="sec">切削順序</div><div class="seg" id="fOrd"><button data-o="feature" class="${f.order !== 'layer' ? 'on' : ''}" title="每個孔、槽、外框原地一層一層切到底，再換下一個（空跑最少）">一個一個切到底</button><button data-o="layer" class="${f.order === 'layer' ? 'on' : ''}" title="全部切完一層再切下一層（以前上機驗證過的順序）">一層一層</button></div>
     <div class="sec">裁板／旋轉</div>
     <div class="row"><button class="b acc${S.dirty || !S.res ? ' go' : ''}" id="goNC">⚙ 生成 NC</button><div class="seg" id="fTrim"><button data-t="none" class="${f.trim === 'none' ? 'on' : ''}">不裁</button><button data-t="auto" class="${f.trim !== 'none' ? 'on' : ''}">✂ L 形</button></div>
       <div class="seg" id="fRot"><button data-r="free" class="${f.rot !== '90' ? 'on' : ''}">⟳ 自由旋轉（盡量塞）</button><button data-r="90" class="${f.rot === '90' ? 'on' : ''}">只轉 90°</button></div></div>`;
@@ -117,6 +118,7 @@ function drawSet() {
   if ($('#savePre')) $('#savePre').onclick = () => { const m = curMat(); if (Object.values(m).some(v => !(v > 0))) return toast('參數要大於 0');
     const key = `${curTool().id}|${f.mat}`, mine = LS.get('presets', {}); mine[key] = m; LS.set('presets', mine); S.cfg.presets[key] = m; f.matOv = null; drawSet(); toast(`💾 ${key} 存成預設（這個瀏覽器）`) };
   $('#goNC').onclick = () => run();
+  $$('#fOrd button').forEach(b => b.onclick = () => { f.order = b.dataset.o; saveForm(); drawSet(); schedule() });
   $$('#fPk button').forEach(b => b.onclick = () => { f.pocket = b.dataset.pk; saveForm(); drawSet(); schedule() });
   $$('#fRot button').forEach(b => b.onclick = () => { f.rot = b.dataset.r; saveForm(); drawSet(); schedule() });
   $$('#fTrim button').forEach(b => b.onclick = () => { f.trim = b.dataset.t; saveForm(); drawSet(); schedule() });
@@ -235,7 +237,7 @@ async function run() {
   const tl = curTool(); let sp = num(f.spacing);
   const my = ++runN, t0 = Date.now(); status('⏳ 排版、算刀路中…');
   const j = await ENG.call('run', { parts: ok.map(p => ({ id: p.id, qty: p.qty, rot90: true })), sheet: { L, W, T }, tool: tl.id, tools: S.cfg.tools, mat: curMat(), mat_name: f.mat,
-    cam: S.cfg.cam, spacing: isFinite(sp) ? sp : 3, margin: num(f.margin) || 0, sets: f.sets, free_rot: f.rot !== '90', tsize: f.tsize || {}, cam: { pocket: f.pocket || 'offset' }, trim: { mode: f.trim === 'none' ? 'none' : 'auto' } });
+    cam: S.cfg.cam, spacing: isFinite(sp) ? sp : 3, margin: num(f.margin) || 0, sets: f.sets, free_rot: f.rot !== '90', tsize: f.tsize || {}, cam: { pocket: f.pocket || 'offset', order: f.order === 'layer' ? 'layer' : 'feature' }, trim: { mode: f.trim === 'none' ? 'none' : 'auto' } });
   if (my !== runN) return;
   if (!j.ok) { status(''); $('#res').innerHTML = `<div class="msg e">❌ ${esc(j.message)}</div>`; return }
   const first = !S.res; S.res = j; S.dirty = false; $('#res').classList.remove('stale'); const gb = $('#goNC'); if (gb) gb.classList.remove('go'); drawRes(); status(`✅ ${((Date.now() - t0) / 1000).toFixed(1)} 秒算好`);
@@ -259,7 +261,7 @@ function drawRes() {
     <div class="tips">上機：校平台面後，零點往上扣「板厚＋布膠 0.3」（2 mm 板扣 2.3）。空跑：刀夾著，零點再多扣 20。</div></div>`;
   h += r.sheets.length ? viewBar() + '<div class="sheets">' : '';
   for (const s of r.sheets) {
-    h += `<div class="card sheet"><div class="row" style="justify-content:space-between"><h2 style="margin:0">第 ${s.index} 片${s.tlabel ? `　<span class="tg">${s.tlabel}</span>` : ''}${s.L ? `　<span class="mut" style="font-size:13px" title="拖排版圖右上角的紅點可以改">板 ${+s.L.toFixed(1)}×${+s.W.toFixed(1)}</span>` : ''}　<span class="mut" style="font-size:13px">${s.count} 個${s.trim ? `，✂ ${esc(s.trim.kind)}${s.trim.left ? `，剩 ${s.trim.left[0]} × ${s.trim.left[1]}` : ''}` : ''}</span></h2><span class="mut">⏱ ${fmtT(s.stats.time_s)}</span></div>
+    h += `<div class="card sheet"><div class="row" style="justify-content:space-between"><h2 style="margin:0">第 ${s.index} 片${s.tlabel ? `　<span class="tg">${s.tlabel}</span>` : ''}${s.L ? `　<span class="mut" style="font-size:13px" title="拖排版圖右上角的紅點可以改">板 ${+s.L.toFixed(1)}×${+s.W.toFixed(1)}</span>` : ''}　<button class="b sm lk${sheetLocked(s, j.sheet) ? ' on' : ''}" data-lk="${s.index - 1}" title="鎖定這片：大小固定，改後面的片不會動到它">${sheetLocked(s, j.sheet) ? '🔒 已鎖定' : '🔓 鎖定'}</button>　<span class="mut" style="font-size:13px">${s.count} 個${s.trim ? `，✂ ${esc(s.trim.kind)}${s.trim.left ? `，剩 ${s.trim.left[0]} × ${s.trim.left[1]}` : ''}` : ''}</span></h2><span class="mut">⏱ ${fmtT(s.stats.time_s)}</span></div>
       <div style="margin:8px 0">${sheetSvg(s, j.sheet)}</div>
       <div class="mut" style="font-size:12.5px">📄 ${esc(s.file)}　刀路範圍 X ${s.range[0]}～${s.range[2]}、Y ${s.range[1]}～${s.range[3]}</div>
       ${stepRows(s.stats.steps)}
@@ -268,9 +270,12 @@ function drawRes() {
   if (r.sheets.length) h += '</div>';
   box.innerHTML = h;
   bindViewBar(drawRes); $$('.sheet svg', box).forEach(svgNav);
-  $$('.sheet svg', box).forEach(sv => sheetResize(sv, (T, L, W, el) => { const f = S.form; f.tsize = Object.assign({}, f.tsize); if (L) f.tsize[T] = [L, W]; else delete f.tsize[T]; countdown(el.closest('.sheet'), run) }));
+  $$('.sheet svg', box).forEach(sv => sheetResize(sv, (T, L, W, el) => { setSheetSize(S.form, T, +(el.querySelector('.rh') || { dataset: {} }).dataset.gi || 0, L, W); countdown(el.closest('.sheet'), run) }));
+  $$('[data-lk]').forEach(b => b.onclick = () => { const s = r.sheets[+b.dataset.lk], f = S.form, k = sheetKey(s, j.sheet); f.tlock = Object.assign({}, f.tlock);
+    if (f.tlock[k]) delete f.tlock[k]; else { f.tlock[k] = true; if (s.L) setSheetSize(f, s.T || j.sheet.T, s.gi || 0, s.L, s.W) }   // 鎖定：把現在的大小記下來，之後不管改別片都不會動到它
+    drawRes() });
   const setSize = (T, L, W) => { const f = S.form; f.tsize = Object.assign({}, f.tsize); if (L) f.tsize[T] = [L, W]; else delete f.tsize[T] };
-  $$('[data-er]', box || document).forEach(b => b.onclick = () => { const k = +b.dataset.er, s = r.sheets[k]; editRange(s, j.sheet, (T, L, W) => { setSize(T, L, W); const c = $$('.sheet')[k]; c.scrollIntoView({ block: 'center' }); countdown(c, run) }) });
+  $$('[data-er]', box || document).forEach(b => b.onclick = () => { const k = +b.dataset.er, s = r.sheets[k]; if (sheetLocked(s, j.sheet)) return toast('🔒 這片已鎖定，先解鎖才能改'); editRange(s, j.sheet, (T, L, W) => { setSheetSize(S.form, T, s.gi || 0, L, W); const c = $$('.sheet')[k]; c.scrollIntoView({ block: 'center' }); countdown(c, run) }) });
   $$('.sheet svg', box).forEach(sv => { sv.style.cursor = 'grab'; sv.onclick = () => { if (sv._moved > 4 || sv.dataset.zoomed) return; modal(`<h2>第 ${sv.dataset.sheet} 片${(r.sheets[sv.dataset.sheet - 1] || {}).tlabel ? '　' + r.sheets[sv.dataset.sheet - 1].tlabel : ''}</h2><div class="sheet">${sv.outerHTML}</div>`, true); const big = $('#mbox svg'); big.style.cursor = ''; big.onclick = null } });
   $$('[data-sim]', box).forEach(b => b.onclick = () => simulate('mem', `${j.id}/${b.dataset.sim}`, r.sheets[+b.dataset.sim].file));
   $$('[data-dl]', box).forEach(b => b.onclick = () => download(+b.dataset.dl, true));

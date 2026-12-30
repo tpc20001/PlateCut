@@ -26,8 +26,12 @@ lr = A.core.load('BM0101-20260717.STEP', step)
 dr = A.core.run([{'id': lr['parts'][0]['id'], 'qty': 10}], {'L': 300, 'W': 80, 'T': 2}, A.cfg.tool('T223'), A.cfg.preset('T223', '電木'),
                 dict(A.cfg.get('cam'), spacing=3.0, margin=3.0, allow_rotate=True), trim={'mode': 'none'})
 check('NC 跟電腦版逐字相同', A.core.nc(dr['id'] + '/0')[1] == nc['nc'])
-check('NC 跟標準答案逐字相同（電木 ×10，上機驗證過的做法）', nc['nc'] == (HERE / 'ref' / 'BM0101_x10_bakelite.NC').read_bytes().decode())
-rc = E('run', dict(job, mat=dft['presets']['T223|碳纖'])); ncc = E('nc', {'ref': rc['id'] + '/0'})
+rl = E('run', dict(job, cam={'order': 'layer'})); ncl = E('nc', {'ref': rl['id'] + '/0'})
+check('NC 跟標準答案逐字相同（電木 ×10，一層一層＝上機驗證過的做法）', ncl['nc'] == (HERE / 'ref' / 'BM0101_x10_bakelite.NC').read_bytes().decode())
+import re as _re
+lifts = lambda t: len(_re.findall(r'Z8\.', t))
+check('一圈切到底（預設）：沒有問題、提刀比較少', not r['result']['sheets'][0]['stats']['problems'] and lifts(nc['nc']) < lifts(ncl['nc']), (lifts(nc['nc']), lifts(ncl['nc'])))
+rc = E('run', dict(job, mat=dft['presets']['T223|碳纖'], cam={'order': 'layer'})); ncc = E('nc', {'ref': rc['id'] + '/0'})
 check('NC 跟標準答案逐字相同（碳纖 ×10）', ncc['nc'] == (HERE / 'ref' / 'BM0101_x10_carbon.NC').read_bytes().decode())
 sm = E('sim', {'ref': r['id'] + '/0'}); check('模擬', sm['ok'] and len(sm['sim']['moves']) > 100)
 # 不可以轉 90°

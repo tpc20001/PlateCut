@@ -156,6 +156,11 @@ with sync_playwright() as p:
         check(f'[{tag}] ✏ 編輯範圍（固定大圖拉紅點）→ 倒數、重排', pg.locator('#modal').is_hidden() and pg.locator('.sheet').count() >= 1)
         pg.evaluate("S.form.tsize = { [S.res.result.sheets[0].T]: [30, 30] }; run()"); pg.wait_for_timeout(2500)
         check(f'[{tag}] 範圍太小 → 顯示錯誤、用原本大小排', '放不下' in pg.inner_text('#res') and '再拉一次' in pg.inner_text('#res') and pg.locator('.sheet .rh').count() >= 1)
+        pg.evaluate("S.form.tsize = {}; S.form.tlock = {}"); pg.click('#goNC'); pg.wait_for_timeout(2500)
+        if pg.locator('#res .sheet').count() >= 1:
+            pg.click('[data-lk="0"]'); pg.wait_for_timeout(300); lk_ok = pg.locator('#res .sheet').first.locator('.rh').count() == 0 and '已鎖定' in pg.inner_text('#res .sheet >> nth=0')
+            pg.click('[data-lk="0"]'); pg.wait_for_timeout(300)
+            check(f'[{tag}] 每片可以鎖定（鎖了不能拖紅點）', lk_ok and pg.locator('#res .sheet').first.locator('.rh').count() == 1)
         if W > 900:
             b0 = pg.eval_on_selector('#left', 'e => e.getBoundingClientRect().width'); bx = pg.eval_on_selector('#split', 'e => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + 200] }')
             pg.mouse.move(*bx); pg.mouse.down(); pg.mouse.move(bx[0] + 150, bx[1], steps=5); pg.mouse.up(); pg.wait_for_timeout(200)

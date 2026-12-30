@@ -17,7 +17,7 @@ from geom import (fit_arcs, dist, ang, sweep, seg_start, seg_end, seg_len, poly,
 
 DEFAULTS = {
     'overcut': 0.1, 'clear_z': 8.0, 'end_z': 25.0, 'feed_plane': 2.0, 'air_feed': 1200.0, 'air_gap': 0.2,
-    'rapid': 5000.0, 'margin': 3.0, 'spacing': 3.0, 'stepover': 0.5, 'pocket': 'offset', 'finish_allow': 0.0, 'allow_rotate': True,
+    'rapid': 5000.0, 'margin': 3.0, 'spacing': 3.0, 'stepover': 0.5, 'pocket': 'offset', 'finish_allow': 0.0, 'order': 'feature', 'allow_rotate': True,
 }
 
 
@@ -414,6 +414,10 @@ class NCWriter:
     def retract(self):
         self._kind = 'cut'; self._mv('G0', z=self.st['clear_z'])
 
+    def step_down(self, depth):
+        """原地往下切一層（同一圈切到底：不抬刀）."""
+        self._kind = 'plunge'; self._mv('G1', z=-depth, f=self.mat['plunge']); self._kind = 'cut'
+
     def cut_loop(self, loop):
         f = self.mat['feed']; start = (self.x, self.y)
         for s in loop:
@@ -441,7 +445,7 @@ class NCWriter:
         f = self.mat['feed']
         for p in pts[1:]: self._mv('G1', x=p[0], y=p[1], f=f)
 
-    def cut_rings(self, rings, core, depth, prev_depth, pls):
+    def cut_rings(self, rings, core, depth, prev_depth, pls, cont=False, last=True):
         """口袋沿輪廓：從中間下刀，一圈一圈往外，圈跟圈之間在底下直接走過去（不抬刀），最後一圈就是精修邊."""
         f = self.mat['feed']; first = True
         if core:
@@ -467,7 +471,18 @@ class NCWriter:
                 k = min(range(len(lp)), key=lambda i: dist(seg_start(lp[i]), cur)) if lp[0][0] != 'C' else 0
                 lp = lp[k:] + lp[:k]
             a = seg_start(lp[0])
-            if first: self.go_to(a, prev_depth, depth); first = False
+            if first and cont and self.z is not None and self.z < 0:     # 上一層剛切完、刀還在槽底：在槽裡走過去，原地往下一層
+                cur = (self.x, self.y)
+                if dist(cur, a) > 1e-4:
+                    way = [a] if _link_ok(cur, a, pls) else None
+                    if way is None:
+                        try: way = pocket.route(pls, cur, a, lambda p, q: _link_ok(p, q, pls))
+                        except Exception: way = None
+                    if way:
+                        for q in way: self._mv('G1', x=q[0], y=q[1], f=f)
+                    else: self.retract(); self.go_to(a, prev_depth, depth); first = False
+                if first: self.step_down(depth); first = False
+            elif first: self.go_to(a, prev_depth, depth); first = False
             elif dist(cur, a) > 1e-4:
                 if _link_ok(cur, a, pls): self._mv('G1', x=a[0], y=a[1], f=f)
                 else:
@@ -478,7 +493,7 @@ class NCWriter:
                         for q in way: self._mv('G1', x=q[0], y=q[1], f=f)
                     else: self.retract(); self.go_to(a, prev_depth, depth); self.ring_runs += 1
             self.cut_loop(lp); n += 1
-        self.retract(); self.ring_runs += 1
+        if last: self.retract(); self.ring_runs += 1
         return n
 
     def cut_oneway(self, pts_pairs, depth, prev_depth):
@@ -571,10 +586,10 @@ def make_nc(placed, thickness, tool, mat, st, trim=None):
                 except Exception:
                     rg = None
             if rg:                                        # 沿輪廓一圈一圈（不抬刀），最後精修邊
-                rings, core = rg; prev = 0.0
-                for d in lays:
+                rings, core = rg; prev = 0.0; byf = st.get('order', 'feature') == 'feature'
+                for li, d in enumerate(lays):
                     if not started: w.header(*(core[0][0] if core else seg_start(rings[0][0]))); started = True
-                    expected += w.cut_rings(rings, core, d, prev, pls); prev = d
+                    expected += w.cut_rings(rings, core, d, prev, pls, cont=byf and li > 0, last=(not byf) or li == len(lays) - 1); prev = d
                 stat('pocket', pk['depth'], lays, t0)
                 continue
             rast, pls = pocket_raster(pk['loops'], stepover)
@@ -594,12 +609,22 @@ def make_nc(placed, thickness, tool, mat, st, trim=None):
             stat('pocket', pk['depth'], lays, t0)
         # 外形：每一層 → 孔 → 外框
         t0 = w_time(); lays = layers(depth_thr, step); prev = 0.0
-        for d in lays:
+        if st.get('order', 'feature') == 'feature':      # 一圈切到底再換下一圈（孔先、外框最後）：切完一層原地往下，不抬刀
             for lp, hole in part['contour']:
                 p = seg_start(lp[0])
                 if not started: w.header(*p); started = True
-                w.go_to(p, prev, d); w.cut_loop(lp); w.retract(); expected += 1
-            prev = d
+                for li, d in enumerate(lays):
+                    if li == 0: w.go_to(p, 0.0, d)
+                    else: w.step_down(d)
+                    w.cut_loop(lp); expected += 1
+                w.retract()
+        else:                                             # 一層一層（以前上機驗證過的順序）
+            for d in lays:
+                for lp, hole in part['contour']:
+                    p = seg_start(lp[0])
+                    if not started: w.header(*p); started = True
+                    w.go_to(p, prev, d); w.cut_loop(lp); w.retract(); expected += 1
+                prev = d
         stat('contour', depth_thr, lays, t0)
     if trim and trim.get('path') and len(trim['path']) >= 2:
         # 裁板：每層來回走（頭尾都在板子外面下刀）

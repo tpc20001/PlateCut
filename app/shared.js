@@ -54,7 +54,8 @@ function sheetSvg(s, sh, mode) {
   const D = S.draw[String(s.index)];
   if (D && D.length) g += `<polyline points="${D.map(([x, y]) => `${x},${-y}`).join(' ')}" fill="none" stroke="#f0ad4e" stroke-width="1" opacity="${S.drawing === String(s.index) ? 1 : .45}"/>` + D.map(([x, y]) => `<circle cx="${x}" cy="${-y}" r="1.8" fill="#f0ad4e"/>`).join('');
   g += `<circle cx="0" cy="0" r="2" fill="#45d483"/><text x="3" y="-3" font-size="5" fill="#45d483">0,0</text>`;
-  if (mode !== 'sheet') { const hr = Math.max(L, W) * 0.022; g += `<g class="rsz"><rect class="rbox" x="0" y="${-W}" width="${L}" height="${W}" fill="none" stroke="#e51e63" stroke-width="1" stroke-dasharray="5 3" opacity=".0"/><text class="rlab" x="${L}" y="${-W - hr * 1.6}" font-size="${hr * 1.5}" fill="#ff8fb3" text-anchor="end"></text><circle class="rh" data-t="${s.T || sh.T}" cx="${L}" cy="${-W}" r="${hr}" fill="#e51e63" stroke="#fff" stroke-width="${hr * 0.2}" style="cursor:nwse-resize"><title>拖曳改這種板厚的板材大小（點兩下回預設）</title></circle></g>` }
+  const lkd = sheetLocked(s, sh);
+  if (mode !== 'sheet' && !lkd) { const hr = Math.max(L, W) * 0.022; g += `<g class="rsz"><rect class="rbox" x="0" y="${-W}" width="${L}" height="${W}" fill="none" stroke="#e51e63" stroke-width="1" stroke-dasharray="5 3" opacity=".0"/><text class="rlab" x="${L}" y="${-W - hr * 1.6}" font-size="${hr * 1.5}" fill="#ff8fb3" text-anchor="end"></text><circle class="rh" data-t="${s.T || sh.T}" data-gi="${s.gi || 0}" cx="${L}" cy="${-W}" r="${hr}" fill="#e51e63" stroke="#fff" stroke-width="${hr * 0.2}" style="cursor:nwse-resize"><title>拖曳改這種板厚的板材大小（點兩下回預設）</title></circle></g>` }
   let vb = [-pad, -W - pad, L + 2 * pad, W + 2 * pad];
   if (mode === 'frame') { const X = Math.max(L, mx), Y = Math.max(W, my); vb = [-pad, -Y - pad, X + 2 * pad, Y + 2 * pad] }
   else if (mode === 'range') { const rs = s.rects || []; if (rs.length) { const x0 = Math.min(...rs.map(r => r[0])), y0 = Math.min(...rs.map(r => r[1])), x1 = Math.max(...rs.map(r => r[2]), ...(s.trim && s.trim.path ? s.trim.path.map(p => Math.min(p[0], L)) : [])), y1 = Math.max(...rs.map(r => r[3]), ...(s.trim && s.trim.path ? s.trim.path.map(p => Math.min(p[1], W)) : [])), q = Math.max(4, (x1 - x0) * 0.03); vb = [Math.min(x0, 0) - q, -y1 - q, x1 - Math.min(x0, 0) + 2 * q, y1 - Math.min(y0, 0) + 2 * q] } }
@@ -583,6 +584,14 @@ function wheelK(e) {
   return Math.min(1.12, Math.max(1 / 1.12, Math.exp(-d * 0.0008)));
 }
 /* 排版圖：滾輪縮放（以游標為中心）、拖曳平移、兩指縮放、點兩下回原狀；有拖動就不算點擊 */
+/* 每一片自己的大小、鎖定（鎖了就不能拖，大小固定） */
+function sheetKey(s, sh) { return `${+(s.T || (sh || {}).T || 0)}|${s.gi || 0}` }
+function sheetLocked(s, sh) { return !!(S.form && S.form.tlock && S.form.tlock[sheetKey(s, sh)]) }
+function setSheetSize(f, T, gi, L, W) {
+  const cur = (f.tsize || {})[T]; const m = Array.isArray(cur) ? { 0: cur } : Object.assign({}, cur || {});
+  if (L) m[gi] = [L, W]; else delete m[gi];
+  f.tsize = Object.assign({}, f.tsize, { [T]: m });
+}
 /* 拖排版圖右上角的紅點：改這種板厚的板材大小，拖的時候顯示 X／Y（mm），放開後 onDone(T, L, W)；點兩下 onDone(T, null) */
 function sheetResize(svg, onDone) {
   const h = svg.querySelector('.rh'); if (!h) return;
