@@ -380,6 +380,25 @@ def loop_ok(lp, tol=1e-3):
     return True
 
 
+def drop_tiny(loop):
+    """拿掉頭尾幾乎同一點的圓弧／直線（轉角接縫的 0.00x 小弧）。這種弧寫進 NC，控制器會當成「整圈」→ 在那裡多切一個圓！
+    前後兩段接起來（前一段的終點＝下一段的起點）."""
+    if len(loop) <= 1: return loop
+    def tiny_arc(s):                       # 弦很短、而且是小角度的弧（轉角接縫）：四捨五入後控制器可能當成整圈
+        return s[0] == 'A' and dist(s[1], s[2]) < 0.02 and abs(sweep(ang(s[3], s[1]), ang(s[3], s[2]), s[4])) < math.pi
+    loop = [('L', s[1], s[2]) if tiny_arc(s) and dist(s[1], s[2]) >= 1e-4 else s for s in loop]
+    out = [s for s in loop if not ((s[0] == 'A' and tiny_arc(s)) or (s[0] == 'L' and dist(s[1], s[2]) < 1e-4))]
+    if not out or len(out) == len(loop): return out or loop
+    fixed = []
+    for i, s in enumerate(out):
+        prev_end = seg_end(out[i - 1])
+        if dist(seg_start(s), prev_end) > 1e-9:
+            if s[0] == 'L': s = ('L', prev_end, s[2])
+            elif s[0] == 'A': s = ('A', prev_end, s[2], s[3], s[4])
+        fixed.append(s)
+    return fixed
+
+
 def offset_left(loop, d, _fallback=True):
     """整個迴圈往左偏移 d（含轉角補圓弧、重疊修剪、太小的段拿掉）。回傳 (新迴圈, 警告列表).
     d 可以是一個數字，或每一段各自的距離（list，負的＝往右／往外，給開放式口袋「切出去」用）.
@@ -387,6 +406,7 @@ def offset_left(loop, d, _fallback=True):
     res, warns = _offset_left(loop, d)
     if len(res) == 1 and res[0][0] == 'A' and dist(res[0][1], res[0][2]) < 1e-6:      # 頭尾同一點的單段圓弧＝整圓
         s = res[0]; res = [('C', s[3], dist(s[1], s[3]), s[4], s[1])]
+    res = drop_tiny(res)
     DM = max(abs(x) for x in (d if isinstance(d, (list, tuple)) else [d])) if loop else 0
     ob = bbox([loop]); rb = bbox([res]) if res else ob; m_ = 2 * DM + 1.0
     inside = rb[0] >= ob[0] - m_ and rb[1] >= ob[1] - m_ and rb[2] <= ob[2] + m_ and rb[3] <= ob[3] + m_   # 刀路不能跑出零件外框太多

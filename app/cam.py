@@ -421,6 +421,8 @@ class NCWriter:
     def cut_loop(self, loop):
         f = self.mat['feed']; start = (self.x, self.y)
         for s in loop:
+            if s[0] == 'A' and len(loop) > 1 and dist(s[1], s[2]) < 0.02 and abs(sweep(ang(s[3], s[1]), ang(s[3], s[2]), s[4])) < math.pi:   # 弦很短的小弧：四捨五入後控制器可能切成整圈 → 走直線
+                self._mv('G1', x=s[2][0], y=s[2][1], f=f); continue
             if s[0] == 'L':
                 self._mv('G1', x=s[2][0], y=s[2][1], f=f)
             else:
@@ -535,6 +537,8 @@ def _split_arc(s):
         t = k * q
         while t > a0 + sw + 1e-6: cuts.append(t); t -= q
     cuts.append(a0 + sw)
+    ea = max(1e-6, 0.02 / max(r, 1e-6))                       # 離起點／終點不到 0.02 mm 的象限切點不要（不然會切出 0.00000x 的小弧，控制器可能當整圈）
+    end = cuts[-1]; cuts = [t for t in cuts[:-1] if abs(t - a0) > ea and abs(end - t) > ea] + [end]
     out = []
     for t in cuts:
         p = (round(c[0] + r * math.cos(t), 6), round(c[1] + r * math.sin(t), 6))
@@ -558,9 +562,13 @@ def make_nc(placed, thickness, tool, mat, st, trim=None):
     def w_time():
         return (w.cut_len / mat['feed'] + w.plunge_len / mat['plunge'] + w.air_len / st['air_feed'] + w.rapid_len / st['rapid']) * 60
     started = False
-    for pi, part in enumerate(placed):
+    byf = st.get('order', 'feature') == 'feature'
+    # 一個一個切到底：全部零件的挖槽先做完，再做外形（孔→外框）；一層一層：每個零件 挖槽→外形
+    passes = [('pk', pi) for pi in range(len(placed))] + [('ct', pi) for pi in range(len(placed))] if byf else [(k, pi) for pi in range(len(placed)) for k in ('pk', 'ct')]
+    for kind, pi in passes:
+        part = placed[pi]
         # 口袋（淺 → 深）
-        for pk in part['pockets']:
+        for pk in (part['pockets'] if kind == 'pk' else []):
             t0 = w_time(); lays = layers(pk['depth'], step)
             outer = [lp for lp, isl in pk['loops'] if not isl]
             if not outer: continue
@@ -607,6 +615,7 @@ def make_nc(placed, thickness, tool, mat, st, trim=None):
                     w.go_to(p, prev, d); w.cut_loop(lp); w.retract(); expected += 1
                 prev = d
             stat('pocket', pk['depth'], lays, t0)
+        if kind != 'ct': continue
         # 外形：每一層 → 孔 → 外框
         t0 = w_time(); lays = layers(depth_thr, step); prev = 0.0
         if st.get('order', 'feature') == 'feature':      # 一圈切到底再換下一圈（孔先、外框最後）：切完一層原地往下，不抬刀
@@ -651,7 +660,7 @@ def check_nc(text, open_ok=0):
     """輸出後自己再讀一次：每段圓弧的起點、終點到圓心一樣遠；每一圈下刀後回到下刀點；結尾 Z25 M5 M30；沒有中文、括號、G28."""
     import re
     probs = []
-    x = y = None; mode = None; seg = None; bad_arc = 0; open_loops = 0; mv = []
+    x = y = None; mode = None; seg = None; bad_arc = 0; full_arc = 0; open_loops = 0; mv = []
     for l in text.splitlines():
         if re.search(r'[^\x20-\x7e]', l): probs.append('有非英數字元'); break
         if '(' in l or 'G28' in l: probs.append('有括號註解或 G28'); break
@@ -662,6 +671,7 @@ def check_nc(text, open_ok=0):
         if mode in ('2', '3') and ('I' in wds or 'J' in wds):
             cx, cy = x + wds.get('I', 0), y + wds.get('J', 0)
             if abs(math.hypot(x - cx, y - cy) - math.hypot(nx - cx, ny - cy)) > 0.005: bad_arc += 1
+            if math.hypot(nx - x, ny - y) < 0.0015: full_arc += 1                 # 頭尾（四捨五入後）幾乎同一點的 G2/G3＝控制器可能切一整圈
         elif mode in ('2', '3') and 'R' in wds and x is not None:
             if math.hypot(nx - x, ny - y) > 2 * abs(wds['R']) + 0.005: bad_arc += 1      # R 寫法：弦不能比直徑長
         if 'Z' in wds and wds['Z'] < 0 and mode == '1' and 'X' not in wds and 'Y' not in wds and seg is None: seg = (nx, ny); mv = []
@@ -679,6 +689,7 @@ def check_nc(text, open_ok=0):
             seg = None
         x, y = nx, ny
     if bad_arc: probs.append(f'{bad_arc} 段圓弧算錯')
+    if full_arc: probs.append(f'{full_arc} 段圓弧頭尾同一點（機台會切一整圈，會吃進零件）')
     if open_loops > open_ok: probs.append(f'{open_loops} 圈沒有回到起點（會切不完整）')
     tail = [l for l in text.splitlines() if l.strip() and l.strip() != '%'][-3:]
     if not (len(tail) == 3 and 'M5' in tail[1] and 'M30' in tail[2]): probs.append('結尾不是 M5／M30')
