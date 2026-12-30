@@ -334,7 +334,10 @@ async function boot() {
       sp.onpointerup = ev => { sp.onpointermove = null; sp.classList.remove('on'); LS.set('leftW', setW(w0 + ev.clientX - x0)) } };
     sp.ondblclick = () => { wr.style.removeProperty('--lw'); LS.set('leftW', 0) } }
   drop.onclick = () => fi.click(); $('#impBtn').onclick = () => fi.click();
-  $('#demoBtn').onclick = async () => { const b = $('#demoBtn'); b.disabled = true; try { const r = await fetch('demo/AO01A-20250106.STEP'); if (!r.ok) throw new Error(r.status); await addFiles([new File([await r.blob()], 'AO01A-20250106.STEP')]) } catch (e) { toast('❌ 測試檔讀不到') } b.disabled = false };
+  const DEMOS = [['AO01A-20250106.STEP', 'AO01A 無人機機架（組合件，4／8 mm）'], ['AN01-bakelite-plates-20261231.STEP', 'AN01 電木板（7 片，2／4 mm，有沉頭、馬達座狹長槽）']];
+  const loadDemo = async f => { const b = $('#demoBtn'); b.disabled = true; try { const r = await fetch('demo/' + f); if (!r.ok) throw new Error(r.status); await addFiles([new File([await r.blob()], f)]) } catch (e) { toast('❌ 測試檔讀不到') } b.disabled = false };
+  $('#demoBtn').onclick = () => modal(`<h2>🧪 測試檔</h2><div class="demos">${DEMOS.map(([f, t], i) => `<button class="b" data-demo="${i}">${esc(t)}</button>`).join('')}</div>`);
+  document.addEventListener('click', e => { const b = e.target.closest('[data-demo]'); if (!b) return; closeModal(); loadDemo(DEMOS[+b.dataset.demo][0]) });
   fi.onchange = () => { addFiles(fi.files); fi.value = '' };
   $('#clrAll').onclick = () => { if (!confirm('全部零件清掉？')) return; ENG.call('remove', { ids: S.parts.filter(p => !p.err).map(p => p.id).concat(S.asm.flatMap(A => A.parts.map(p => p.id))) }); S.parts = []; S.asm = []; drawParts() };
   addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('hot') });

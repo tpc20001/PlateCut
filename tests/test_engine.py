@@ -72,10 +72,12 @@ try: rd = JOB.run([disc], {'L': 400, 'W': 300, 'T': 2}, dft['tools'][0], mat, {'
 except Exception as ex: okd = repr(ex)
 check('STEP 整圓（圓盤＋圓孔）', okd is True, okd)
 # 不能有「頭尾幾乎同一點」的 G2/G3（控制器會切整圈＝吃進零件）：測試檔所有零件都要沒問題
-rdm = E('load', {'name': 'AO01A.STEP'}, (HERE / 'demo' / 'AO01A-20250106.STEP').read_bytes())
 pbs = []
-for T in sorted({p['thickness'] for p in rdm['parts']}):
-    xx = E('run', dict(job, parts=[{'id': p['id'], 'qty': p['qty']} for p in rdm['parts'] if p['thickness'] == T], sheet={'L': 380, 'W': 300, 'T': T}))
-    pbs += [q for s_ in xx['result']['sheets'] for q in s_['stats']['problems']] if xx['ok'] else [xx['message']]
-check('測試檔 NC 沒有整圈小弧、沒有任何問題', not pbs, pbs[:2])
+for dmf in ('AO01A-20250106.STEP', 'AN01-bakelite-plates-20261231.STEP'):
+    rdm = E('load', {'name': dmf}, (HERE / 'demo' / dmf).read_bytes())
+    for T in sorted({p['thickness'] for p in rdm['parts']}):
+        for od in ('feature', 'layer'):
+            xx = E('run', dict(job, parts=[{'id': p['id'], 'qty': p['qty']} for p in rdm['parts'] if p['thickness'] == T], sheet={'L': 380, 'W': 300, 'T': T}, cam={'order': od}))
+            pbs += [f'{dmf} {T} {od}: {q}' for s_ in xx['result']['sheets'] for q in s_['stats']['problems']] if xx['ok'] else [xx['message']]
+check('兩個測試檔 NC 都沒有整圈小弧、沒有任何問題', not pbs, pbs[:2])
 print('ENGINE TEST:', 'ALL PASS' if ok_all else 'FAIL'); sys.exit(0 if ok_all else 1)
