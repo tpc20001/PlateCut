@@ -31,6 +31,14 @@ def check(name, cond, info=''):
     global ok_all
     print(('  [PASS] ' if cond else '  [FAIL] ') + name + (f'  ({info})' if info and not cond else '')); ok_all = ok_all and bool(cond)
 
+# ✋ 手動排版的檢查（在瀏覽器裡跑）
+LAYOUT_JS = """() => { const L = S._ly, n = L.P.length, bad0 = L.P.filter(p => p.bad).length, p = L.P[n - 1], ok = () => !document.querySelector('#lyOK').disabled, R = document.querySelector('#lyRot');
+  L.mv(p, 0, 600); L.draw(); const out = !!p.bad && !ok();                       // 拖到板子外面 → 不能套用
+  L.mv(p, 0, -600); L.mv(p, 7, 9); L.mv(L.P[0], 40, 30); L.tidy(); L.draw(); const bad1 = L.P.filter(p => p.bad).length;   // 亂放一點 → 🧲 整理
+  const q = L.P[0], r0 = q.rot; L.sel(q); R.click(); const rot = q.rot === (r0 + 90) % 360; L.tidy(); L.draw();
+  if (L.P.some(p => p.bad)) { R.click(); R.click(); R.click(); L.tidy(); L.draw() }
+  return { n, bad0, out, bad1, rot, bad2: L.P.filter(p => p.bad).length, ok: ok() } }"""
+
 # 2.5D 實體模擬的檢查（在瀏覽器裡跑）：高度圖照 NC 切、往回拉會復原、畫面顏色對
 SOLID_JS = """() => {
   const sm = S._sim, s = sm.solid; if (!s) return { gl: false };
@@ -86,6 +94,15 @@ with sync_playwright() as p:
         pg.click('#goNC'); pg.wait_for_selector('.sheet', timeout=60000); pg.wait_for_timeout(800)
         check(f'[{tag}] 按生成 NC → 排版、出結果', pg.locator('.sheet').count() >= 1 and 'msg ok' in pg.inner_html('#res'), pg.inner_text('#status'))
         if SHOTS: pg.screenshot(path=f'{SHOTS}/web_{tag}.png', full_page=True)
+        # ✋ 手動排版：打開 → 拖出板子不能套用 → 亂放一點按整理 → 轉 90° → 套用 → 回到自動排
+        pg.click('[data-mn="0"]'); pg.wait_for_selector('#lySvg'); pg.wait_for_timeout(200)
+        if SHOTS: pg.screenshot(path=f'{SHOTS}/web_{tag}_layout.png')
+        ly = pg.evaluate(LAYOUT_JS)
+        check(f'[{tag}] ✋ 手動排版：打開沒問題、拖出板子不能套用、🧲 整理後可以、能轉 90°', ly['n'] >= 10 and ly['bad0'] == 0 and ly['out'] and ly['bad1'] == 0 and ly['rot'] and ly['bad2'] == 0 and ly['ok'], ly)
+        pg.click('#lyOK'); pg.wait_for_function("S.res && S.res.result.sheets.length && S.res.result.sheets.every(s => s.manual)", timeout=60000); pg.wait_for_timeout(300)
+        check(f'[{tag}] ✋ 手動排版：套用 → 照手動的位置出 NC、沒有問題', pg.evaluate("S.res.result.sheets.every(s => s.manual && !s.stats.problems.length)") and pg.locator('[data-mn].on').count() >= 1 and 'msg ok' in pg.inner_html('#res') and not errs, errs[:2])
+        pg.click('[data-mn="0"]'); pg.wait_for_selector('#lySvg'); pg.click('#lyAuto'); pg.wait_for_function("S.res && S.res.result.sheets.every(s => !s.manual)", timeout=60000); pg.wait_for_timeout(300)
+        check(f'[{tag}] ✋ 手動排版：↩ 回到自動排', pg.evaluate("Object.keys(S.form.manual || {}).length + Object.keys(S.form.tsize || {}).length") == 0)
         pg.click('.sheet svg'); pg.wait_for_selector('#mbox svg'); check(f'[{tag}] 排版圖放大', pg.locator('#mbox svg').count() == 1); pg.keyboard.press('Escape')
         with pg.expect_download() as dl: pg.click('[data-nc="0"]')
         d = dl.value; nc = pathlib.Path(d.path()).read_text()

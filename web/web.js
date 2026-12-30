@@ -77,7 +77,7 @@ async function sessRestore() {
 /* ------------------------------------------------------------ 設定（這台瀏覽器只記：板材、刀具、材料參數、間距） */
 function loadForm(d) {
   const f = Object.assign({ L: 400, W: 300, T: '', margin: 3, spacing: 3, tool: d.last.tool, mat: d.last.mat, sets: 1, trim: 'auto' }, LS.get('form', {}));
-  f.T = ''; f.sets = 1; f.L = 380; f.W = 300; f.tsize = {};      // 每次打開：板材＝機台 380 × 300
+  f.T = ''; f.sets = 1; f.L = 380; f.W = 300; f.tsize = {}; f.manual = {};      // 每次打開：板材＝機台 380 × 300
   S.cfg = { tools: LS.get('tools', d.tools), materials: d.materials, presets: Object.assign({}, d.presets, LS.get('presets', {})), cam: d.cam };
   return f;
 }
@@ -237,10 +237,10 @@ async function run() {
   const tl = curTool(); let sp = num(f.spacing);
   const my = ++runN, t0 = Date.now(); status('⏳ 排版、算刀路中…');
   const j = await ENG.call('run', { parts: ok.map(p => ({ id: p.id, qty: p.qty, rot90: true })), sheet: { L, W, T }, tool: tl.id, tools: S.cfg.tools, mat: curMat(), mat_name: f.mat,
-    cam: S.cfg.cam, spacing: isFinite(sp) ? sp : 3, margin: num(f.margin) || 0, sets: f.sets, free_rot: f.rot !== '90', tsize: f.tsize || {}, cam: { pocket: f.pocket || 'offset', order: f.order === 'layer' ? 'layer' : 'feature' }, trim: { mode: f.trim === 'none' ? 'none' : 'auto' } });
+    cam: S.cfg.cam, spacing: isFinite(sp) ? sp : 3, margin: num(f.margin) || 0, sets: f.sets, free_rot: f.rot !== '90', tsize: f.tsize || {}, manual: f.manual || {}, cam: { pocket: f.pocket || 'offset', order: f.order === 'layer' ? 'layer' : 'feature' }, trim: { mode: f.trim === 'none' ? 'none' : 'auto' } });
   if (my !== runN) return;
   if (!j.ok) { status(''); $('#res').innerHTML = `<div class="msg e">❌ ${esc(j.message)}</div>`; return }
-  const first = !S.res; S.res = j; S.dirty = false; $('#res').classList.remove('stale'); const gb = $('#goNC'); if (gb) gb.classList.remove('go'); drawRes(); status(`✅ ${((Date.now() - t0) / 1000).toFixed(1)} 秒算好`);
+  const first = !S.res; S.res = j; manAfter(j); S.dirty = false; $('#res').classList.remove('stale'); const gb = $('#goNC'); if (gb) gb.classList.remove('go'); drawRes(); status(`✅ ${((Date.now() - t0) / 1000).toFixed(1)} 秒算好`);
   if (first && innerWidth < 860) setTimeout(() => $('#status').scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);   // 手機：第一次算好捲到結果
 }
 function status(t) { $('#status').textContent = t }
@@ -261,7 +261,7 @@ function drawRes() {
     <div class="tips">上機：校平台面後，零點往上扣「板厚＋布膠 0.3」（2 mm 板扣 2.3）。空跑：刀夾著，零點再多扣 20。</div></div>`;
   h += r.sheets.length ? viewBar() + '<div class="sheets">' : '';
   for (const s of r.sheets) {
-    h += `<div class="card sheet"><div class="row" style="justify-content:space-between"><h2 style="margin:0">第 ${s.index} 片${s.tlabel ? `　<span class="tg">${s.tlabel}</span>` : ''}${s.L ? `　<span class="mut" style="font-size:13px" title="拖排版圖右上角的紅點可以改">板 ${+s.L.toFixed(1)}×${+s.W.toFixed(1)}</span>` : ''}　<button class="b sm lk${sheetLocked(s, j.sheet) ? ' on' : ''}" data-lk="${s.index - 1}" title="鎖定這片：大小固定，改後面的片不會動到它">${sheetLocked(s, j.sheet) ? '🔒 已鎖定' : '🔓 鎖定'}</button>　<span class="mut" style="font-size:13px">${s.count} 個${s.trim ? `，✂ ${esc(s.trim.kind)}${s.trim.left ? `，剩 ${s.trim.left[0]} × ${s.trim.left[1]}` : ''}` : ''}</span></h2><span class="mut">⏱ ${fmtT(s.stats.time_s)}</span></div>
+    h += `<div class="card sheet"><div class="row" style="justify-content:space-between"><h2 style="margin:0">第 ${s.index} 片${s.tlabel ? `　<span class="tg">${s.tlabel}</span>` : ''}${s.L ? `　<span class="mut" style="font-size:13px" title="拖排版圖右上角的紅點可以改">板 ${+s.L.toFixed(1)}×${+s.W.toFixed(1)}</span>` : ''}　<button class="b sm lk${sheetLocked(s, j.sheet) ? ' on' : ''}" data-lk="${s.index - 1}" title="鎖定這片：大小固定，改後面的片不會動到它">${sheetLocked(s, j.sheet) ? '🔒 已鎖定' : '🔓 鎖定'}</button>　${manBtn(s)}　<span class="mut" style="font-size:13px">${s.count} 個${s.trim ? `，✂ ${esc(s.trim.kind)}${s.trim.left ? `，剩 ${s.trim.left[0]} × ${s.trim.left[1]}` : ''}` : ''}</span></h2><span class="mut">⏱ ${fmtT(s.stats.time_s)}</span></div>
       <div style="margin:8px 0">${sheetSvg(s, j.sheet)}</div>
       <div class="mut" style="font-size:12.5px">📄 ${esc(s.file)}　刀路範圍 X ${s.range[0]}～${s.range[2]}、Y ${s.range[1]}～${s.range[3]}</div>
       ${stepRows(s.stats.steps)}
@@ -271,6 +271,7 @@ function drawRes() {
   box.innerHTML = h;
   bindViewBar(drawRes); $$('.sheet svg', box).forEach(svgNav);
   $$('.sheet svg', box).forEach(sv => sheetResize(sv, (T, L, W, el) => { setSheetSize(S.form, T, +(el.querySelector('.rh') || { dataset: {} }).dataset.gi || 0, L, W); countdown(el.closest('.sheet'), run) }));
+  $$('[data-mn]').forEach(b => b.onclick = () => { const s = r.sheets[+b.dataset.mn]; layoutEdit(j, s.T || j.sheet.T, manApply(run)) });
   $$('[data-lk]').forEach(b => b.onclick = () => { const s = r.sheets[+b.dataset.lk], f = S.form, k = sheetKey(s, j.sheet); f.tlock = Object.assign({}, f.tlock);
     if (f.tlock[k]) delete f.tlock[k]; else { f.tlock[k] = true; if (s.L) setSheetSize(f, s.T || j.sheet.T, s.gi || 0, s.L, s.W) }   // 鎖定：把現在的大小記下來，之後不管改別片都不會動到它
     drawRes() });
@@ -337,7 +338,7 @@ async function boot() {
   const loadDemo = async f => { const b = $('#demoBtn'); b.disabled = true; try { const r = await fetch('demo/' + f); if (!r.ok) throw new Error(r.status); await addFiles([new File([await r.blob()], f)]) } catch (e) { toast('❌ 測試檔讀不到') } b.disabled = false };
   $('#demoBtn').onclick = () => demoPick(loadDemo);
   fi.onchange = () => { addFiles(fi.files); fi.value = '' };
-  $('#clrAll').onclick = () => { if (!confirm('全部零件清掉？')) return; ENG.call('remove', { ids: S.parts.filter(p => !p.err).map(p => p.id).concat(S.asm.flatMap(A => A.parts.map(p => p.id))) }); S.parts = []; S.asm = []; drawParts() };
+  $('#clrAll').onclick = () => { if (!confirm('全部零件清掉？')) return; S.form.manual = {}; ENG.call('remove', { ids: S.parts.filter(p => !p.err).map(p => p.id).concat(S.asm.flatMap(A => A.parts.map(p => p.id))) }); S.parts = []; S.asm = []; drawParts() };
   addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('hot') });
   addEventListener('dragleave', e => { if (!e.relatedTarget) drop.classList.remove('hot') });
   addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('hot'); if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files) });

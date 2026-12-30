@@ -40,6 +40,13 @@ with sync_playwright() as p:
     check('▶ 模擬 2.5D：實體有切出來、板子是這一片的大小', so.get('gl') and so['cut'] > 50 and so['top'] > so['cut'] and so['w'] == 380 and so['h'] == 300 and so['T'] in (2, 4) and not errs, (so, errs[:2]))
     if SHOTS: pg.evaluate("S._sim.view({ zoom: 4, pitch: 0.85, yaw: -0.45 })"); pg.wait_for_timeout(500); pg.screenshot(path=f'{SHOTS}/desktop_sim.png')
     pg.keyboard.press('Escape')
+    # ✋ 手動排版（4 mm 那一組）：整理 → 套用 → 照手動的位置出 NC
+    pg.locator('[data-mn]').nth(1).click(); pg.wait_for_selector('#lySvg'); pg.wait_for_timeout(200)
+    ly = pg.evaluate("(() => { const L = S._ly; L.mv(L.P[0], 12, 8); L.tidy(); L.draw(); return { n: L.P.length, bad: L.P.filter(p => p.bad).length, sheets: L.SH.length } })()")
+    if SHOTS: pg.screenshot(path=f'{SHOTS}/desktop_layout.png')
+    pg.click('#lyOK'); pg.wait_for_function("S.res && S.res.result.sheets.some(s => s.manual)", timeout=180000); pg.wait_for_timeout(400)
+    man = pg.evaluate("S.res.result.sheets.map(s => [s.T, s.manual, s.stats.problems.length])")
+    check('✋ 手動排版：電腦版也能開、🧲 整理、套用（4 mm 那組變手動、2 mm 不動、沒有問題）', ly['n'] == 6 and ly['bad'] == 0 and all(m == (t == 4) and not pb for t, m, pb in man) and not errs, (ly, man, errs[:2]))
     # 存檔之後再下載：還是那個檔名
     pg.locator('.sheet [data-a="save"]').first.click(); pg.wait_for_function("""document.querySelector('[data-savst="0"]').textContent.includes('已存檔')""", timeout=30000)
     saved = pg.inner_text('[data-saved="0"]')

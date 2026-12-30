@@ -125,13 +125,13 @@ class Session:
         return {'ok': True, 'parts': [self.part_view(p, fid, D['name']) for p in parts]}
 
     # ---------------------------------------------------------------- 算刀路（結果先放記憶體）
-    def run(self, items, sheet, tool, mat, st, sets=1, trim=None, tsize=None):
+    def run(self, items, sheet, tool, mat, st, sets=1, trim=None, tsize=None, manual=None):
         """items: [{'id', 'qty'}]；sheet: {'L','W','T'}；tool、mat、st（cam 設定＋spacing／margin／allow_rotate）."""
         parts = []
         for it in items or []:
             p = self.parts.get(it.get('id'))
             if not p: return {'ok': False, 'message': '零件資料過期了，請重新拖一次 STEP'}
-            p = dict(p); p['qty'] = max(0, int(it.get('qty', 1)))
+            p = dict(p); p['qty'] = max(0, int(it.get('qty', 1))); p['uid'] = it.get('id')
             if 'rot90' in it: p['rot90'] = bool(it['rot90'])          # 這個零件可不可以轉 90°（方框排版：0°＝180°）
             if (st or {}).get('free_rot'): p = self._free_rot(it.get('id'), p)
             parts.append(p)
@@ -152,9 +152,15 @@ class Session:
                 if isinstance(v, dict): self._tsize[float(k)] = {int(a): (float(b[0]), float(b[1])) for a, b in v.items() if b}
                 elif v: self._tsize[float(k)] = {0: (float(v[0]), float(v[1]))}     # 舊格式：整種板厚一個大小 → 當第 1 片
             except Exception: pass
+        self._manual = {}                                 # 手動排版：{板厚: {片序: [[零件, x, y, 角度], …]}}
+        for k, v in (manual or {}).items():
+            try:
+                if isinstance(v, dict) and v: self._manual[float(k)] = {int(a): b for a, b in v.items()}
+            except Exception: pass
         if len(groups) <= 1 and all(abs(g - sh['T']) <= 0.05 for g in groups):
             sz = self._sizes_for(sh['T'])
-            r = job.run(parts, sh, tool, mat, st, sets=sets, trim=trim, sizes=sz)
+            r = job.run(parts, sh, tool, mat, st, sets=sets, trim=trim, sizes=sz, manual=self._manual_for(sh['T']))
+            if r.get('manual_rej'): r['manual_rej'] = [sh['T']]
             for k in r.get('size_err') or []: r['warnings'].insert(0, f"⛔ 第 {k + 1} 片：拉的大小放不下任何零件 → 先用原本的 {sh['L']:g}×{sh['W']:g}，請再拉一次紅點")
             for s in r['sheets']: s['file'] = nc_name(parts, r, s); s['T'] = sh['T']
         else:
@@ -172,6 +178,9 @@ class Session:
     def _sizes_for(self, T):
         v = next((v for k, v in (getattr(self, '_tsize', None) or {}).items() if abs(k - T) <= 0.05), None)
         return {k: x for k, x in (v or {}).items() if x[0] > 0 and x[1] > 0} or None
+
+    def _manual_for(self, T):
+        return next((v for k, v in (getattr(self, '_manual', None) or {}).items() if abs(k - T) <= 0.05), None)
 
     def _free_rot(self, pid, p):
         """自由旋轉：轉到外框面積最小的角度（斜的零件轉正，比較好塞），再讓排版轉 90°."""
@@ -198,7 +207,8 @@ class Session:
             gp = [p for p in groups[T]]
             if not any(p['qty'] > 0 for p in gp): continue
             shg = dict(sh, T=T)
-            r = job.run(gp, shg, tool, mat, st, sets=sets, trim=trim, sizes=self._sizes_for(T))
+            r = job.run(gp, shg, tool, mat, st, sets=sets, trim=trim, sizes=self._sizes_for(T), manual=self._manual_for(T))
+            if r.get('manual_rej'): out.setdefault('manual_rej', []).append(T)
             for k in r.get('size_err') or []:
                 out['warnings'].append(f"⛔ {T:g} mm 第 {k + 1} 片：拉的大小放不下任何零件 → 先用原本的 {sh['L']:g}×{sh['W']:g}，請再拉一次紅點")
             lab = f'{T:g} mm'

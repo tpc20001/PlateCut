@@ -80,4 +80,33 @@ for dmf in ('AO01A-20250106.STEP', 'AN01-bakelite-plates-20261231.STEP'):
             xx = E('run', dict(job, parts=[{'id': p['id'], 'qty': p['qty']} for p in rdm['parts'] if p['thickness'] == T], sheet={'L': 380, 'W': 300, 'T': T}, cam={'order': od}))
             pbs += [f'{dmf} {T} {od}: {q}' for s_ in xx['result']['sheets'] for q in s_['stats']['problems']] if xx['ok'] else [xx['message']]
 check('兩個測試檔 NC 都沒有整圈小弧、沒有任何問題', not pbs, pbs[:2])
+# ---- ✋ 手動排版：照給的位置出 NC；驗算（超出板子、太近、重疊、放在洞裡）；零件對不上就退回自動
+import sim
+rdm = E('load', {'name': 'AN01.STEP'}, (HERE.parent / 'app' / 'demo' / 'AN01-bakelite-plates-20261231.STEP').read_bytes())
+jm = {'parts': [{'id': p['id'], 'qty': 1} for p in rdm['parts']], 'sheet': {'L': 380, 'W': 300, 'T': 4}, 'tool': 'T223', 'mat': mat, 'mat_name': '電木', 'spacing': 3, 'margin': 3, 'free_rot': True, 'trim': {'mode': 'auto'}}
+ra = E('run', jm); A4 = [s_ for s_ in ra['result']['sheets'] if s_['T'] == 4]
+man = {'4': {str(s_['gi']): [[p['uid'], p['x'], p['y'], p['rot']] for p in s_['parts']] for s_ in A4}}
+rb = E('run', dict(jm, manual=man)); B4 = [s_ for s_ in rb['result']['sheets'] if s_['T'] == 4]
+def mv_(ref): return sim.parse(E('nc', {'ref': ref})['nc'])['moves']
+ma, mb = mv_(f"{ra['id']}/{A4[-1]['index'] - 1}"), mv_(f"{rb['id']}/{B4[-1]['index'] - 1}")
+check('手動排版：照自動排的位置放 → 片數一樣、刀路一樣、沒有問題、別的板厚不受影響',
+      len(A4) == len(B4) >= 2 and all(s_['manual'] and not s_['stats']['problems'] for s_ in B4) and len(ma) == len(mb) and max(abs(u[k] - w[k]) for u, w in zip(ma, mb) for k in (0, 1, 2)) <= 0.0011
+      and all(not s_['manual'] for s_ in rb['result']['sheets'] if s_['T'] != 4), [s_['stats']['problems'] for s_ in B4])
+m2 = json.loads(json.dumps(man)); m2['4']['0'][1][1] = m2['4']['0'][0][1] + 5; m2['4']['0'][1][2] = m2['4']['0'][0][2] + 5
+rc = E('run', dict(jm, manual=m2)); c0 = [s_ for s_ in rc['result']['sheets'] if s_['T'] == 4][0]
+check('手動排版：疊在一起 → 當成問題、檔名 _CHECK', any('疊在一起' in q for q in c0['stats']['problems']) and c0['file'].endswith('_CHECK.NC'), c0['stats']['problems'][:2])
+m3 = json.loads(json.dumps(man)); m3['4']['0'][0][1] = 0.5
+rd_ = E('run', dict(jm, manual=m3)); check('手動排版：超出板子 → 當成問題', any('超出板子' in q for q in [s_ for s_ in rd_['result']['sheets'] if s_['T'] == 4][0]['stats']['problems']))
+m4 = json.loads(json.dumps(man)); m4['4']['0'].pop()
+re_ = E('run', dict(jm, manual=m4)); check('手動排版：零件數量對不上 → 退回自動排、有說明', re_['result'].get('manual_rej') == [4.0] and any('手動排版' in w for w in re_['result']['warnings']) and all(not s_['manual'] for s_ in re_['result']['sheets']))
+sq = lambda x, y, w: [(x, y), (x + w, y), (x + w, y + w), (x, y + w)]
+ring = {'name': 'ring', 'rect': (0, 0, 100, 100), 'outer': sq(0, 0, 100), 'holes': [sq(20, 20, 60)]}
+it = lambda x, y, w: {'name': 'in', 'rect': (x, y, x + w, y + w), 'outer': sq(x, y, w), 'holes': []}
+lb = lambda b: JOB.layout_bad([ring, b], 400, 400, 0, 1.5)
+check('手動排版：小零件放進大零件挖穿的洞裡可以；壓到料、離洞邊太近、在外面貼太近都不行',
+      lb(it(40, 40, 20)) == [] and lb(it(5, 5, 8)) != [] and lb(it(21, 40, 20)) != [] and lb(it(101, 40, 20)) != [] and lb(it(110, 40, 20)) == [], [lb(it(40, 40, 20)), lb(it(110, 40, 20))])
+ln = lambda pts: [('L', pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts))]
+pr_ring = {'bbox': (0, 0, 100, 100), 'contour': [(ln(sq(20, 20, 60)), True), (ln(sq(0, 0, 100)), False)], 'pockets': []}
+pr_in = {'bbox': (0, 0, 20, 20), 'contour': [(ln(sq(0, 0, 20)), False)], 'pockets': []}
+check('手動排版：放在洞裡的零件排在外面那個前面切', JOB.inner_first([pr_ring, pr_in], [(0, 5, 5, 0), (1, 45, 45, 0), (1, 200, 5, 0)]) == [(1, 45, 45, 0), (0, 5, 5, 0), (1, 200, 5, 0)])
 print('ENGINE TEST:', 'ALL PASS' if ok_all else 'FAIL'); sys.exit(0 if ok_all else 1)

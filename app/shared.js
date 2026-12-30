@@ -837,6 +837,131 @@ function asmView(A, onOK) {
 }
 
 /* 滾輪縮放倍率：滾一格約 8%；觸控板、高解析滑鼠一次送很多小格，照實際滾的量算，一次最多 12% */
+/* 手動排版套用／取消（電腦版、網頁版共用）：記在 S.form.manual[板厚]，每一片的大小一起記；零件對不上被退回就清掉 */
+function manApply(run) { return (T, man, sizes) => { const f = S.form; f.manual = Object.assign({}, f.manual); if (man) { f.manual[T] = man; f.tsize = Object.assign({}, f.tsize); if (sizes && Object.keys(sizes).length) f.tsize[T] = sizes; else delete f.tsize[T] } else delete f.manual[T]; run() } }
+function manAfter(j) { const f = S.form; for (const T of (j.result && j.result.manual_rej) || []) if (f.manual) delete f.manual[T] }
+const manBtn = s => `<button class="b sm${s.manual ? ' on' : ''}" data-mn="${s.index - 1}" title="自己拖零件排（也可以拖到別片）；排個大概再按「🧲 全部整理」讓程式靠緊">✋ 手動排</button>`;
+/* ------------------------------------------------------------ ✋ 手動排版
+   同一種板厚的每一片並排在一起：零件用拖的（也可以拖到別片、最右邊多一片空的），選起來可以轉 90°、往上下左右「靠過去」（滑到剛好離間距）；
+   「🧲 全部整理」＝程式接手：拉回板子裡、解開重疊、往左下靠緊。距離用真的外形算（刀心路徑之間 ≥ 間距－刀徑），放進別的零件挖穿的洞裡也可以。 */
+function layoutEdit(R, T, apply) {
+  const r = R.result, G = r.sheets.filter(s => Math.abs((s.T || R.sheet.T) - T) <= 0.05).sort((a, b) => (a.gi || 0) - (b.gi || 0)); if (!G.length) return;
+  const [sp, mg] = String(r.spacing || '').split('／').map(Number), dia = R.tool.dia, need = Math.max(0.3, (sp || dia + 0.3) - dia) - 0.002, M = mg || 0, GAP = 30;
+  const SH = G.map(s => ({ L: s.L || R.sheet.L, W: s.W || R.sheet.W })); SH.push({ L: R.sheet.L, W: R.sheet.W });   // 最後多一片空的，要分片就拖過去
+  let X = 0; for (const s of SH) { s.x = X; X += s.L + GAP }
+  const HW = Math.max(...SH.map(s => s.W)), P = [];
+  const area = l => { let a = 0; for (let i = 0; i < l.length; i++) { const p = l[i], q = l[(i + 1) % l.length]; a += p[0] * q[1] - q[0] * p[1] } return Math.abs(a) / 2 };
+  G.forEach((s, k) => s.parts.forEach((p, i) => { const rc = s.rects[i], ox = SH[k].x, loops = p.paths.map(pa => pa.map(([x, y]) => [x + ox, y])), kd = p.kind || '';
+    const oi = loops.reduce((b, l, j) => kd[j] === 'o' && (b < 0 || area(l) > area(loops[b])) ? j : b, -1);
+    P.push({ uid: p.uid, name: p.name, rot: +p.rot || 0, n: P.length + 1, rect: [rc[0] + ox, rc[1], rc[2] + ox, rc[3]], loops, nt: kd.length, outer: oi < 0 ? null : loops[oi], ar: oi < 0 ? 0 : area(loops[oi]), holes: loops.filter((l, j) => kd[j] === 'h'), bad: '' }) }));   // 大的先畫、小的在上面：放在別人洞裡的小零件才點得到
+  const mv = (p, dx, dy) => { for (const l of p.loops) for (const q of l) { q[0] += dx; q[1] += dy } p.rect[0] += dx; p.rect[2] += dx; p.rect[1] += dy; p.rect[3] += dy };
+  const bb = l => { let a = 1e30, b = 1e30, c = -1e30, d = -1e30; for (const q of l) { if (q[0] < a) a = q[0]; if (q[0] > c) c = q[0]; if (q[1] < b) b = q[1]; if (q[1] > d) d = q[1] } return [a, b, c, d] };
+  function sd(ax, ay, bx, by, cx, cy, dx, dy) {          // 兩線段最短距離（相交＝0）
+    const cr = (ox, oy, px, py, qx, qy) => (px - ox) * (qy - oy) - (py - oy) * (qx - ox);
+    const d1 = cr(cx, cy, dx, dy, ax, ay), d2 = cr(cx, cy, dx, dy, bx, by), d3 = cr(ax, ay, bx, by, cx, cy), d4 = cr(ax, ay, bx, by, dx, dy);
+    if (((d1 > 0) !== (d2 > 0)) && ((d3 > 0) !== (d4 > 0))) return 0;
+    const pd = (px, py, ux, uy, vx, vy) => { const ex = vx - ux, ey = vy - uy, L = ex * ex + ey * ey, t = L ? Math.max(0, Math.min(1, ((px - ux) * ex + (py - uy) * ey) / L)) : 0; return Math.hypot(px - ux - t * ex, py - uy - t * ey) };
+    return Math.min(pd(ax, ay, cx, cy, dx, dy), pd(bx, by, cx, cy, dx, dy), pd(cx, cy, ax, ay, bx, by), pd(dx, dy, ax, ay, bx, by));
+  }
+  function near(A, B, lim) {                             // 兩圈邊界有沒有比 lim 近
+    const q = bb(B), n = A.length, m = B.length;
+    for (let i = 0; i < n; i++) { const a = A[i], b = A[(i + 1) % n], x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]);
+      if (x1 < q[0] - lim || x0 > q[2] + lim || y1 < q[1] - lim || y0 > q[3] + lim) continue;
+      for (let j = 0; j < m; j++) { const c = B[j], d = B[(j + 1) % m];
+        if (Math.max(c[0], d[0]) < x0 - lim || Math.min(c[0], d[0]) > x1 + lim || Math.max(c[1], d[1]) < y0 - lim || Math.min(c[1], d[1]) > y1 + lim) continue;
+        if (sd(a[0], a[1], b[0], b[1], c[0], c[1], d[0], d[1]) < lim) return true } }
+    return false;
+  }
+  const ins = (p, l) => { let k = false; for (let i = 0, n = l.length; i < n; i++) { const a = l[i], b = l[(i + 1) % n]; if ((a[1] > p[1]) !== (b[1] > p[1]) && a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]) > p[0]) k = !k } return k };
+  function clash(A, B) {                                 // 兩個零件太近或疊在一起（A 在 B 挖穿的洞裡、離洞邊夠遠＝可以）
+    if (!A.outer || !B.outer) return false;
+    const g = need + dia + 0.5; if (A.rect[2] + g < B.rect[0] || B.rect[2] + g < A.rect[0] || A.rect[3] + g < B.rect[1] || B.rect[3] + g < A.rect[1]) return false;
+    if (near(A.outer, B.outer, need)) return true;
+    for (const [p, q] of [[A, B], [B, A]]) if (ins(p.outer[0], q.outer)) { const w = q.holes.find(h => ins(p.outer[0], h)); if (!w || near(p.outer, w, need)) return true }
+    return false;
+  }
+  const sheetOf = p => { const cx = (p.rect[0] + p.rect[2]) / 2, cy = (p.rect[1] + p.rect[3]) / 2; return SH.findIndex(s => cx >= s.x && cx <= s.x + s.L && cy >= 0 && cy <= s.W) };
+  function why(p, others) {
+    const k = sheetOf(p); if (k < 0) return '不在板子上';
+    const s = SH[k], e = 0.005; if (p.rect[0] < s.x + M - e || p.rect[1] < M - e || p.rect[2] > s.x + s.L - M + e || p.rect[3] > s.W - M + e) return `超出板子（離板邊要 ≥ ${M}）`;
+    for (const q of others) if (q !== p && clash(p, q)) return `跟 ${q.n} 號太近或疊在一起`;
+    return '';
+  }
+  function slide(p, ux, uy, others) {                    // 往 (ux, uy) 滑到剛好不能再靠近
+    if (why(p, others)) return 0; let go = 0; const st = 0.5;
+    while (go < 3000) { mv(p, ux * st, uy * st); if (why(p, others)) { mv(p, -ux * st, -uy * st); break } go += st }
+    let lo = 0, hi = st; for (let i = 0; i < 7; i++) { const m = (lo + hi) / 2; mv(p, ux * m, uy * m); const b = why(p, others); mv(p, -ux * m, -uy * m); if (b) hi = m; else lo = m }
+    mv(p, ux * lo, uy * lo); return go + lo;
+  }
+  function tidy() {                                      // 程式接手：一片一片、從左下角開始，拉回板子 → 解開重疊 → 往下往左靠緊
+    SH.forEach((s, k) => { const done = [];
+      for (const p of P.filter(p => sheetOf(p) === k).sort((a, b) => (a.rect[0] + a.rect[1]) - (b.rect[0] + b.rect[1]))) {
+        mv(p, Math.max(0, s.x + M - p.rect[0]) - Math.max(0, p.rect[2] - (s.x + s.L - M)), Math.max(0, M - p.rect[1]) - Math.max(0, p.rect[3] - (s.W - M)));
+        if (why(p, done)) find: for (let d = 1; d <= 400; d++) for (let a = 0; a < 16; a++) { const dx = Math.cos(a * Math.PI / 8) * d, dy = Math.sin(a * Math.PI / 8) * d; mv(p, dx, dy); if (!why(p, done)) break find; mv(p, -dx, -dy) }
+        if (!why(p, done)) for (let i = 0; i < 4; i++) if (slide(p, 0, -1, done) + slide(p, -1, 0, done) < 0.02) break;
+        done.push(p) } });
+  }
+  function rot90(p) {                                    // 繞外框中心逆時針轉 90°
+    const cx = (p.rect[0] + p.rect[2]) / 2, cy = (p.rect[1] + p.rect[3]) / 2, hw = (p.rect[2] - p.rect[0]) / 2, hh = (p.rect[3] - p.rect[1]) / 2;
+    for (const l of p.loops) for (const q of l) { const x = q[0] - cx, y = q[1] - cy; q[0] = cx - y; q[1] = cy + x }
+    p.rect = [cx - hh, cy - hw, cx + hh, cy + hw]; p.rot = (p.rot + 90) % 360;
+  }
+  // ---- 畫面
+  modal(`<h2>✋ 手動排版　<span class="mut" style="font-size:13px">${T} mm　間距 ${sp}、離板邊 ${M}</span></h2>
+    <svg id="lySvg" class="ly"></svg>
+    <div class="row" style="margin-top:8px"><button class="b" id="lyRot" title="選到的零件轉 90°（鍵盤 R）">⟳ 轉 90°</button>
+      <div class="seg" id="lyDir" title="選到的零件往那邊滑，滑到剛好離間距"><button data-d="-1,0">⬅</button><button data-d="0,-1">⬇</button><button data-d="0,1">⬆</button><button data-d="1,0">➡</button></div>
+      <button class="b" id="lyTidy" title="程式接手：拉回板子裡、解開重疊、全部往左下靠緊">🧲 全部整理</button><span style="flex:1"></span>
+      <button class="b" id="lyAuto" title="不要手動的，回到程式自己排">↩ 回到自動排</button><button class="b acc" id="lyOK">✔ 套用、重算刀路</button></div>
+    <p class="mut" style="font-size:12.5px;margin:6px 0 0" id="lyMsg"></p>
+    <p class="mut" style="font-size:12px;margin:2px 0 0">拖零件移動（可以拖到別片；最右邊那片是空的，要多一片就拖過去）。點一下選起來 → 轉 90°、按箭頭靠過去（鍵盤方向鍵＝移 1 mm，Shift＝0.1）。空白處拖曳平移、滾輪縮放。紅色＝太近、重疊或超出板子。</p>`, true);
+  const svg = $('#lySvg'); let v = [-10, -HW - 16, X - GAP + 20, HW + 30], sel = null;
+  const setV = () => svg.setAttribute('viewBox', v.map(x => x.toFixed(2)).join(' '));
+  const d = (p, f) => p.loops.filter((l, j) => f(j)).map(l => 'M' + l.map(q => q[0].toFixed(2) + ',' + (-q[1]).toFixed(2)).join('L') + 'Z').join('');
+  function draw() {
+    for (const p of P) p.bad = why(p, P);
+    const cnt = SH.map((s, k) => P.filter(p => sheetOf(p) === k).length), fs = Math.max(6, HW * 0.035);
+    svg.innerHTML = SH.map((s, k) => `<rect x="${s.x}" y="${-s.W}" width="${s.L}" height="${s.W}" fill="#1b232d" stroke="#5a6676" stroke-width=".8" ${k === SH.length - 1 && !cnt[k] ? 'stroke-dasharray="6 4" opacity=".55"' : ''}/>
+      <rect x="${s.x + M}" y="${-s.W + M}" width="${Math.max(0, s.L - 2 * M)}" height="${Math.max(0, s.W - 2 * M)}" fill="none" stroke="#43d9ff33" stroke-width=".5" stroke-dasharray="3 3"/>
+      <text x="${s.x}" y="${-s.W - fs * 0.45}" font-size="${fs}" fill="#9aa7b5">第 ${k + 1} 片　${+s.L.toFixed(1)}×${+s.W.toFixed(1)}　${cnt[k]} 個</text>`).join('') +
+      P.map((p, i) => [p, i]).sort((a, b) => b[0].ar - a[0].ar).map(([p, i]) => `<g data-i="${i}" class="lyp${p.bad ? ' bad' : ''}${p === sel ? ' sel' : ''}"><path class="hit" d="${p.outer ? 'M' + p.outer.map(q => q[0].toFixed(2) + ',' + (-q[1]).toFixed(2)).join('L') + 'Z' : ''}"/><path d="${d(p, j => j < p.nt)}" fill-rule="evenodd"/><path class="pk" d="${d(p, j => j >= p.nt)}"/>
+        <text x="${(p.rect[0] + p.rect[2]) / 2}" y="${-(p.rect[1] + p.rect[3]) / 2}" font-size="${Math.max(4, Math.min(12, (p.rect[2] - p.rect[0]) / 6))}" text-anchor="middle" dominant-baseline="middle">${p.n}</text><title>${esc(p.n + '　' + p.name + (p.bad ? '\n⛔ ' + p.bad : ''))}</title></g>`).join('');
+    const bad = P.filter(p => p.bad);
+    $('#lyMsg').innerHTML = bad.length ? `<span style="color:#ff6b8f">⛔ ${bad.length} 個零件要調：${bad.slice(0, 3).map(p => `${p.n} 號${esc(p.bad)}`).join('；')}${bad.length > 3 ? '…' : ''}</span>　可以按「🧲 全部整理」讓程式處理` : `✅ 可以套用${sel ? `　選到 ${sel.n} 號 ${esc(sel.name)}` : ''}`;
+    $('#lyOK').disabled = !!bad.length; for (const e of [$('#lyRot'), ...$$('#lyDir button')]) e.disabled = !sel;
+  }
+  const W2 = e => { const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; const q = pt.matrixTransform(svg.getScreenCTM().inverse()); return [q.x, -q.y] };
+  let drag = null; const pts = new Map(); let pinch = 0;
+  svg.addEventListener('pointerdown', e => { e.preventDefault(); pts.set(e.pointerId, [e.clientX, e.clientY]); try { svg.setPointerCapture(e.pointerId) } catch (_) { }
+    const g = e.target.closest('[data-i]'), w = W2(e);
+    if (pts.size === 1 && g) { sel = P[+g.dataset.i]; drag = { p: sel, x: w[0], y: w[1], tx: 0, ty: 0 }; draw() } else { if (pts.size === 1 && sel) { sel = null; draw() } drag = { pan: 1, cx: e.clientX, cy: e.clientY, v: v.slice() } } });
+  svg.addEventListener('pointermove', e => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pts.size === 2) { const [a, b] = [...pts.values()], dd = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) zoomAt((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, pinch / dd); pinch = dd; drag = null; return }
+    if (!drag) return;
+    if (drag.p) { const w = W2(e), p = drag.p, g = svg.querySelector(`[data-i="${P.indexOf(p)}"]`); mv(p, w[0] - drag.x, w[1] - drag.y); drag.tx += w[0] - drag.x; drag.ty += w[1] - drag.y; drag.x = w[0]; drag.y = w[1];
+      p.bad = why(p, P); if (g) { g.setAttribute('transform', `translate(${drag.tx.toFixed(2)},${(-drag.ty).toFixed(2)})`); g.classList.toggle('bad', !!p.bad) } }   // 拖的時候只動這一個，放手再整個重畫
+    else { const s = v[2] / svg.getBoundingClientRect().width; v[0] = drag.v[0] - (e.clientX - drag.cx) * s; v[1] = drag.v[1] - (e.clientY - drag.cy) * s; setV() } });
+  const up = e => { pts.delete(e.pointerId); pinch = 0; if (!pts.size) { const moved = drag && drag.p; drag = null; if (moved) draw() } };
+  svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', up);
+  const zoomAt = (cx, cy, k) => { const pt = svg.createSVGPoint(); pt.x = cx; pt.y = cy; const q = pt.matrixTransform(svg.getScreenCTM().inverse()); v = [q.x - (q.x - v[0]) * k, q.y - (q.y - v[1]) * k, v[2] * k, v[3] * k]; setV() };
+  svg.addEventListener('wheel', e => { e.preventDefault(); zoomAt(e.clientX, e.clientY, 1 / wheelK(e)) }, { passive: false });
+  $('#lyRot').onclick = () => { if (sel) { rot90(sel); draw() } };
+  $$('#lyDir button').forEach(b => b.onclick = () => { if (!sel) return; const [x, y] = b.dataset.d.split(',').map(Number); if (sel.bad) return toast('這個零件現在的位置不行（' + sel.bad + '），先拖到空的地方'); slide(sel, x, y, P); draw() });
+  $('#lyTidy').onclick = () => { tidy(); draw(); toast(P.some(p => p.bad) ? '⛔ 還有零件放不下，拖到別片試試' : '🧲 整理好了') };
+  $('#lyAuto').onclick = () => { closeModal(); apply(T, null) };
+  $('#lyOK').onclick = () => { if (P.some(p => p.bad)) return;
+    const man = {}, sizes = {}; let n = 0;
+    SH.forEach((s, k) => { const on = P.filter(p => sheetOf(p) === k); if (!on.length) return;
+      man[n] = on.map(p => [p.uid, +(p.rect[0] - s.x).toFixed(3), +p.rect[1].toFixed(3), p.rot]).sort((a, b) => (Math.round(a[2] * 10) - Math.round(b[2] * 10)) || (a[1] - b[1])); if (s.L !== R.sheet.L || s.W !== R.sheet.W) sizes[n] = [s.L, s.W]; n++ });   // 大小跟預設不一樣的片才記
+    closeModal(); apply(T, man, sizes) };
+  const key = e => { if (!$('#lySvg')) return removeEventListener('keydown', key); if (!sel) return;
+    const k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
+    if (k) { e.preventDefault(); const s = e.shiftKey ? 0.1 : 1; mv(sel, k[0] * s, k[1] * s); draw() } else if (e.key === 'r' || e.key === 'R') { rot90(sel); draw() } };
+  addEventListener('keydown', key);
+  S._ly = { P, SH, tidy, slide, rot90, mv, draw, why, need, sel: p => { sel = p; draw() } };   // 給測試用
+  setV(); draw();
+}
+
 function wheelK(e) {
   const d = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
   return Math.min(1.12, Math.max(1 / 1.12, Math.exp(-d * 0.0008)));
