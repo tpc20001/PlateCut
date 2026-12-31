@@ -24,6 +24,15 @@ def outline(part):
     return [(x - bx0, y - by0) for x, y in best[1]]
 
 
+def outline_fine(part):
+    """跟 outline 一樣，但圓弧切到 0.01 以內（真外形排版算距離用）."""
+    import geom
+    best = max((geom.fine(lp) for lp in part['through']), key=lambda q: abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(q, q[1:] + q[:1]))), default=None)
+    if not best or len(best) < 3: return None
+    bx0, by0, _, _ = geom.exact_bbox(part['through'])
+    return [(x - bx0, y - by0) for x, y in best]
+
+
 def rot180(pts, w, h):
     return [(w - x, h - y) for x, y in pts]
 
@@ -245,3 +254,164 @@ def _lattice(polys, uw, uh, S, r=None):
             for Q in polys:
                 if min_dist(P, [(x + dx, y + dy) for x, y in Q], S) < S - 1e-6: return None
     return best
+
+
+# ------------------------------------------------------------------ 真外形排版（不同零件混排）：十字、三角形的空角可以讓別的零件伸進去
+def _bits(pts, w, h, r, infl):
+    """外框 → 每一列一串 [(起格, 格數)]（已外擴 infl、往外取整＝保守）；列、格都從 bbox 左下角往外 pad 格算起."""
+    rows, y0 = raster(pts, r, infl)
+    pad = int(math.ceil((infl + r) / r)) + 2
+    out = {}
+    for k, iv in rows.items():
+        out[k + pad] = [(int(math.floor(a / r)) + pad, int(math.ceil(b / r)) - int(math.floor(a / r)) + 1) for a, b in iv]
+    return out, pad
+
+
+def _dil(o, n):
+    """bit x＝1：從 x 開始連續 n 格裡面有被佔到."""
+    k = 1
+    while k < n:
+        s = min(k, n - k); o |= o >> s; k += s
+    return o
+
+
+class _Sheet:
+    def __init__(self, UW, UH, r):
+        self.W, self.H, self.r, self.occ, self.cache, self.X, self.Y, self.pl = UW, UH, r, {}, {}, 0.0, 0.0, []
+
+    def find(self, sh, wx, wy):
+        """這個形狀放哪裡，整片用掉的方形（X × Y）最小 → (分數, x 格, y 格) 或 None."""
+        bits, w, h = sh['bits'], sh['w'], sh['h']; r = self.r
+        nx, ny = int(math.floor((self.W - w) / r + 1e-6)), int(math.floor((self.H - h) / r + 1e-6))
+        if nx < 0 or ny < 0: return None
+        full = (1 << (nx + 1)) - 1; best = None; occ, cache = self.occ, self.cache
+        for j in range(ny + 1):
+            Y = max(self.Y, j * r + h)
+            if best and (max(self.X, w) + wx) * (Y + wy) >= best[0]: break
+            bad = 0
+            for k, iv in bits:
+                o = occ.get(j + k)
+                if not o: continue
+                for a, n in iv:
+                    key = (j + k, n); d = cache.get(key)
+                    if d is None: d = cache[key] = _dil(o, n)
+                    bad |= d >> a
+                if bad & full == full: break
+            ok = full & ~bad
+            if not ok: continue
+            i = (ok & -ok).bit_length() - 1
+            s = (max(self.X, i * r + w) + wx) * (Y + wy) + 1e-3 * (i * r + j * r)
+            if best is None or s < best[0]: best = (s, i, j)
+        return best
+
+    def put(self, sh, i, j):
+        for k, iv in sh['bits']:
+            o = self.occ.get(j + k, 0)
+            for a, n in iv: o |= ((1 << n) - 1) << (a + i)
+            self.occ[j + k] = o
+        ch = {j + k for k, _ in sh['bits']}
+        for key in [q for q in self.cache if q[0] in ch]: del self.cache[key]
+        self.X = max(self.X, i * self.r + sh['w']); self.Y = max(self.Y, j * self.r + sh['h'])
+        self.pl.append([sh, i * self.r, j * self.r])
+
+
+def _far(P, Q, S):
+    """兩個外框（已經放好位置）距離夠不夠 S."""
+    a, b = P[1], Q[1]
+    if a[2] + S <= b[0] or b[2] + S <= a[0] or a[3] + S <= b[1] or b[3] + S <= a[1]: return True
+    if point_in(P[0][0], Q[0]) or point_in(Q[0][0], P[0]): return False
+    x0, y0, x1, y1 = max(a[0], b[0]) - S, max(a[1], b[1]) - S, min(a[2], b[2]) + S, min(a[3], b[3]) + S      # 只有兩個外框重疊的那一塊才可能太近
+    def segs(R):
+        out = []; u = R[-1]
+        for v in R:
+            sx0, sx1 = (u[0], v[0]) if u[0] < v[0] else (v[0], u[0]); sy0, sy1 = (u[1], v[1]) if u[1] < v[1] else (v[1], u[1])
+            if sx1 >= x0 and sx0 <= x1 and sy1 >= y0 and sy0 <= y1: out.append((sx0, sy0, sx1, sy1, u, v))
+            u = v
+        return out
+    B = segs(Q[0]); lim = S - 1e-6
+    for ax0, ay0, ax1, ay1, u, v in segs(P[0]):
+        ax0 -= S; ay0 -= S; ax1 += S; ay1 += S
+        for t in B:
+            if t[2] >= ax0 and t[0] <= ax1 and t[3] >= ay0 and t[1] <= ay1 and _seg_dist(u, v, t[4], t[5]) < lim: return False
+    return True
+
+
+def point_in(p, Q): return bool(sum(1 for x in _xs_at(Q, p[1]) if x > p[0]) % 2)
+
+
+def _settle(pl, S):
+    """點陣留下的小空隙：用真外形往下、往左再靠緊（每一步都驗算）；回傳有沒有全部合格."""
+    def at(sh, x, y): return ([(px + x, py + y) for px, py in sh['pts']], (x, y, x + sh['w'], y + sh['h']))
+    G = [at(*p) for p in pl]
+    ok = lambda i, g: all(_far(g, G[j], S) for j in range(len(G)) if j != i)
+    for i in range(len(pl)):
+        if not ok(i, G[i]): return False
+    for _ in range(3):
+        moved = 0.0
+        for i in sorted(range(len(pl)), key=lambda i: pl[i][1] + pl[i][2]):
+            for ux, uy in ((1, 0), (0, 1)):
+                for st in (4.0, 2.0, 1.0, 0.5, 0.25, 0.1):
+                    while True:
+                        s = min(st, pl[i][1] if ux else pl[i][2])
+                        if s < 0.02: break
+                        x, y = pl[i][1] - ux * s, pl[i][2] - uy * s; g = at(pl[i][0], x, y)
+                        if not ok(i, g): break
+                        pl[i][1], pl[i][2], G[i] = x, y, g; moved += s
+        if moved < 0.3: break
+    return True
+
+
+def used_box(sheets):
+    """每一片用掉的方形面積加起來（sheets：[[(x0, y0, x1, y1), …], …]，原點＝可以排的左下角）."""
+    return sum(max(r[2] for r in s) * max(r[3] for r in s) for s in sheets if s)
+
+
+def pack(parts, L, W, M, S, rot_ok=True, tries=None):
+    """不同零件用真外形混排。parts：[{'id', 'w', 'h', 'qty', 'rot', 'pts'}] → [{'placements': [(id, x, y, rot)]}] 或 None（有放不下的、或零件太多）."""
+    parts = [dict(p, pts=p.get('ptsf') or p.get('pts')) for p in parts]; n = sum(p['qty'] for p in parts)
+    if n < 2 or n > 60 or any(not p.get('pts') for p in parts): return None
+    key = tuple((p['id'], p['qty'], bool(p.get('rot', True)), _key([p['pts']], p['w'], p['h'])) for p in parts) + (L, W, M, S, rot_ok, tries)
+    return _memo('pack', key, lambda: _pack(parts, L - 2 * M, W - 2 * M, M, S + 0.02 + SAFE, rot_ok, tries, n))
+
+
+def _pack(parts, UW, UH, M, S, rot_ok, tries, n):
+    import random
+    r = max(1.0, math.sqrt(UW * UH) / 400)
+    shapes = {}
+    for p in parts:
+        shapes[p['id']] = []
+        for rot in ((0, 90, 180, 270) if rot_ok and p.get('rot', True) else (0,)):
+            w, h = (p['w'], p['h']) if rot % 180 == 0 else (p['h'], p['w'])
+            if w > UW + 1e-6 or h > UH + 1e-6: continue
+            pts = place_poly(p['pts'], rot, 0, 0, p['w'], p['h']); b, _ = _bits(pts, w, h, r, S / 2 + 0.02)
+            shapes[p['id']].append({'id': p['id'], 'rot': rot, 'w': w, 'h': h, 'pts': pts, 'bits': sorted(b.items(), key=lambda t: -sum(q[1] for q in t[1]))})
+        if not shapes[p['id']]: return None
+    area = {p['id']: abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(p['pts'], p['pts'][1:] + p['pts'][:1]))) / 2 for p in parts}
+    items = [p for p in parts for _ in range(p['qty'])]
+    orders = [sorted(items, key=k) for k in (lambda p: -p['w'] * p['h'], lambda p: -max(p['w'], p['h']), lambda p: -area[p['id']], lambda p: -min(p['w'], p['h']))]
+    rnd = random.Random(7); tries = tries or max(4, min(40, 240 // n))          # 固定種子：同樣的零件每次排出來都一樣
+    best = None; seen = set()
+    for t in range(tries):
+        if t < len(orders): od = orders[t]
+        else:                                             # 從目前最好的順序換兩個位置，或整個打散
+            od = list(best[2]) if t % 3 else rnd.sample(items, n)
+            if t % 3: a, b = rnd.randrange(n), rnd.randrange(n); od.insert(b, od.pop(a))
+        wx, wy = ((0, 0), (0, UH), (UW, 0))[t % 3 if t >= len(orders) else 0]    # 有時候偏好扁的、有時候偏好窄的
+        k = (tuple(p['id'] for p in od), wx, wy)
+        if k in seen: continue
+        seen.add(k)
+        S_ = []
+        for p in od:
+            for sh in S_ + [None]:
+                if sh is None: sh = _Sheet(UW, UH, r); S_.append(sh)
+                c = [(f, q) for q in shapes[p['id']] for f in [sh.find(q, wx, wy)] if f]
+                if c: f, q = min(c, key=lambda t: t[0]); sh.put(q, f[1], f[2]); break
+            else: return None
+            if best and len(S_) > best[0][0]: break
+        else:
+            sc = (len(S_), sum(s.X * s.Y for s in S_))
+            if best is None or sc < best[0]: best = (sc, S_, od)
+    if not best: return None
+    for s in best[1]:
+        if not _settle(s.pl, S): return None
+    return [{'placements': [(q['id'], M + x, M + y, q['rot']) for q, x, y in sorted(s.pl, key=lambda t: (round(t[2], 1), t[1]))], 'shape': True} for s in best[1]]

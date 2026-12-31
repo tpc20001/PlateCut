@@ -187,14 +187,33 @@ def nest(parts, sheet, st):
             sheets.append({'placements': pl, 'how': how, 'cap': len(best)}); left -= len(pl)
         return sheets, 0
     plain = _maxrects_best([dict(p, pair=None) for p in parts], UW, UH, M, S, rot_ok)
-    if not any(p.get('pair') for p in parts): return plain
+    if not any(p.get('pair') for p in parts): return _shape_better(parts, plain, sheet, st)
     units = []
     for p in parts:
         if p.get('pair') and p['qty'] >= 2: units += [dict(p, qty=p['qty'] // 2), dict(p, pair=None, qty=p['qty'] % 2)]
         else: units.append(dict(p, pair=None))
     paired = _maxrects_best([u for u in units if u['qty'] > 0], UW, UH, M, S, rot_ok)
     key = lambda r: (len(r[0]) + (1000 if r[1] else 0), -len(r[0][0]['placements']) if r[0] else 0)
-    return paired if key(paired) < key(plain) else plain
+    return _shape_better(parts, paired if key(paired) < key(plain) else plain, sheet, st)
+
+
+def _shape_better(parts, base, sheet, st):
+    """不同零件混排：用真外形再排一次（空角可以伸進去），片數比較少、或用掉的板材比較少才換掉方框排的."""
+    if not st.get('interlock', True): return base
+    import nest2
+    M = st['margin']; wh = {p['id']: (p['w'], p['h']) for p in parts}
+    try: got = nest2.pack(parts, sheet['L'], sheet['W'], M, st['spacing'], st.get('allow_rotate', True))
+    except Exception: got = None
+    if not got: return base
+    def box(sh):
+        out = []
+        for s in sh:
+            out.append([])
+            for pid, x, y, rot in s['placements']:
+                w, h = wh[pid] if rot % 180 == 0 else wh[pid][::-1]; out[-1].append((x - M, y - M, x - M + w, y - M + h))
+        return nest2.used_box(out)
+    better = base[1] > 0 or (len(got), box(got)) < (len(base[0]), box(base[0]) * 0.995)
+    return ([dict(s) for s in got], 0) if better else base
 
 
 SORTS = {'長邊': lambda p: (-max(*_unit_wh(p, False)), -_unit_wh(p, False)[0] * _unit_wh(p, False)[1]),

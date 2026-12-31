@@ -67,6 +67,19 @@ def reverse(loop):
     return out
 
 
+def fine(loop, sag=0.01):
+    """迴圈 → 點列，弦離圓弧最多 sag（算零件距離用；大圓弧會自動切細）."""
+    pts = []
+    for s in loop:
+        if s[0] == 'L': pts.append(s[1]); continue
+        if s[0] == 'C': c, r, a0 = s[1], s[2], ang(s[1], s[4]); sw = 2 * math.pi * (1 if s[3] else -1)
+        else: c = s[3]; a0 = ang(c, s[1]); sw = sweep(a0, ang(c, s[2]), s[4]); r = dist(s[1], c)
+        k = max(2, math.ceil(abs(sw) / max(0.02, 2 * math.acos(max(-1.0, 1 - sag / max(r, sag))))) if r < 200 else math.ceil(abs(sw) / (2 * math.acos(1 - sag / r))))
+        for i in range(k):
+            t = a0 + sw * i / k; pts.append((c[0] + r * math.cos(t), c[1] + r * math.sin(t)))
+    return pts
+
+
 def poly(loop, deg=4):
     """迴圈 → 點列（不重複最後一點）."""
     pts = []

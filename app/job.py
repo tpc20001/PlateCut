@@ -97,11 +97,13 @@ def run(parts, sheet, tool, mat, st, sets=1, trim=None, sizes=None, manual=None)
             out['warnings'].append(f'{p["name"]} 板厚 {p["thickness"]:g}，跟板材 {T:g} 不一樣 → 這片不排它')
             continue
         bx0, by0, bx1, by1 = preps[i]['bbox']
-        pair = pts = None
+        pair = pts = ptsf = None
         if st.get('interlock', True):          # 兩個一組互扣（C 形、L 形、梯形…）、錯位排列
             try: pts = nest2.outline(p); pair = nest2.best_pair(pts, bx1 - bx0, by1 - by0, st['spacing'])
             except Exception: pair = None
-        use.append({'id': i, 'w': bx1 - bx0, 'h': by1 - by0, 'qty': q, 'rot': bool(p.get('rot90', True)), 'pair': pair, 'pts': pts})
+            try: ptsf = nest2.outline_fine(p)
+            except Exception: ptsf = None
+        use.append({'id': i, 'w': bx1 - bx0, 'h': by1 - by0, 'qty': q, 'rot': bool(p.get('rot90', True)), 'pair': pair, 'pts': pts, 'ptsf': ptsf})
     man = None
     if manual:                                            # 手動排版：這種板厚「每一片、每一個零件」的位置都照給的（{片序: [[零件, x, y, 角度], …]}）
         try:
@@ -149,7 +151,7 @@ def run(parts, sheet, tool, mat, st, sets=1, trim=None, sizes=None, manual=None)
             pl = cam.place_loops(preps[pid], x, y, rot)
             placed.append(pl)
             prev.append({'id': pid, 'uid': parts[pid].get('uid', pid), 'name': preps[pid]['name'], 'x': round(x, 3), 'y': round(y, 3), 'rot': geom.rot_deg(rot), 'kind': ''.join('h' if h else 'o' for _, h in pl['contour']),
-                         'paths': [geom.poly(lp, 6) for lp, _ in pl['contour']] + [geom.poly(lp, 6) for pk in pl['pockets'] for lp, _ in pk['loops']]})
+                         'paths': [geom.fine(lp) for lp, _ in pl['contour']] + [geom.poly(lp, 6) for pk in pl['pockets'] for lp, _ in pk['loops']]})
         rects = []
         for pid, x, y, rot in sh['placements']:
             rb = geom.rot_bbox(preps[pid]['bbox'], rot)
@@ -161,13 +163,14 @@ def run(parts, sheet, tool, mat, st, sets=1, trim=None, sizes=None, manual=None)
             if mp: tr = cam.trim_snap(mp, rects, sheet['L'], sheet['W'], g)
             if tr and tr.get('hits'): out['warnings'].append(f'第 {si + 1} 片：手畫的裁切線有 {tr["hits"]} 段會碰到零件，請重畫')
         text, stt = cam.make_nc(placed, T, tool, mat, st, tr)
-        if sh.get('manual'):                              # 手動排的：驗算有沒有超出板子、太近、重疊（有 → 當成問題，檔名加 _CHECK）
+        if sh.get('manual') or sh.get('shape'):                              # 手動排的：驗算有沒有超出板子、太近、重疊（有 → 當成問題，檔名加 _CHECK）
             items = []
             for pr, rc in zip(prev, rects):
                 cs = [(pa, k) for pa, k in zip(pr['paths'], pr['kind'])]
                 outer = max((pa for pa, k in cs if k == 'o'), key=lambda q: abs(_parea(q)), default=None)
                 items.append({'name': pr['name'], 'rect': rc, 'outer': outer, 'holes': [pa for pa, k in cs if k == 'h'], 'r': tool['dia'] / 2})
-            stt['problems'] = layout_bad(items, sheet['L'], sheet['W'], st['margin'], round(st['spacing'] - tool['dia'] - 0.02, 4)) + stt['problems']
+            bad = layout_bad(items, sheet['L'], sheet['W'], st['margin'], round(st['spacing'] - tool['dia'] - 0.02, 4))
+            stt['problems'] = (bad if sh.get('manual') else [b.replace('手動排版', '排版') for b in bad]) + stt['problems']
         area = sum((preps[pid]['bbox'][2] - preps[pid]['bbox'][0]) * (preps[pid]['bbox'][3] - preps[pid]['bbox'][1]) for pid, *_ in sh['placements'])
         xs = [p[0] for pr in prev for pa in pr['paths'] for p in pa]; ys = [p[1] for pr in prev for pa in pr['paths'] for p in pa]
         out['sheets'].append({'index': si + 1, 'gi': si, 'nc': text, 'trim': tr, 'rects': [[round(v, 3) for v in r] for r in rects], 'stats': stt, 'parts': prev, 'count': len(sh['placements']),
@@ -177,7 +180,8 @@ def run(parts, sheet, tool, mat, st, sets=1, trim=None, sizes=None, manual=None)
     if how and how != '格子':
         out['warnings'].append(f'ℹ 排法：{how}（一片最多 {sheets[0]["cap"]} 個）' + ('，有的零件轉 180° 跟旁邊的扣在一起' if '互扣' in how else ''))
     elif not how and not man:
-        paired = {pid for s in sheets for pid, x, y, rot in s['placements'] if geom.rot_deg(rot) in (180, 270)}
+        if any(s.get('shape') for s in sheets): out['warnings'].append('ℹ 排法：照真的外形混排（空角會讓旁邊的零件伸進去），比用方框排省料')
+        paired = {pid for s in sheets if not s.get('shape') for pid, x, y, rot in s['placements'] if geom.rot_deg(rot) in (180, 270)}
         for pid in sorted(paired): out['warnings'].append(f'ℹ {preps[pid]["name"]}：兩個一組互扣（一顆轉 180°）')
     out['cap'] = sheets[0].get('cap') if sheets and len(use) == 1 else None
     out['how'] = how; out['spacing'] = f"{st['spacing']:g}／{st['margin']:g}"

@@ -60,7 +60,7 @@ for case in range(N):
             P = []
             for x in s['parts']:
                 pid = job['parts'][x['id']]['id'] if isinstance(x['id'], int) else x['id']
-                part_ = engine.S.parts[pid]; base = nest2.outline(part_); eb = __import__('geom').exact_bbox(part_['through'])
+                part_ = engine.S.parts[pid]; base = nest2.outline_fine(part_); eb = __import__('geom').exact_bbox(part_['through'])
                 P.append(nest2.place_poly(base, 90 if x['rot'] is True else (x['rot'] or 0), x['x'], x['y'], eb[2] - eb[0], eb[3] - eb[1]))
             B = [(min(a for a, _ in Q), min(b for _, b in Q), max(a for a, _ in Q), max(b for _, b in Q)) for Q in P]
             L_, W_ = job['sheet']['L'], job['sheet']['W']

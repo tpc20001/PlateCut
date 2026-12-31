@@ -85,12 +85,17 @@ import sim
 rdm = E('load', {'name': 'AN01.STEP'}, (HERE.parent / 'app' / 'demo' / 'AN01-bakelite-plates-20261231.STEP').read_bytes())
 jm = {'parts': [{'id': p['id'], 'qty': 1} for p in rdm['parts']], 'sheet': {'L': 380, 'W': 300, 'T': 4}, 'tool': 'T223', 'mat': mat, 'mat_name': '電木', 'spacing': 3, 'margin': 3, 'free_rot': True, 'trim': {'mode': 'auto'}}
 ra = E('run', jm); A4 = [s_ for s_ in ra['result']['sheets'] if s_['T'] == 4]
+check('真外形混排：AN01 的 4 mm 六個零件一片放得下、沒有太近或重疊', len(A4) == 1 and A4[0]['count'] == 6 and not A4[0]['stats']['problems'], [(s_['count'], s_['stats']['problems']) for s_ in A4])
+r5 = E('run', dict(jm, parts=[{'id': p['id'], 'qty': 1} for p in rdm['parts'] if p['thickness'] == 4][1:])); s5 = r5['result']['sheets'][0]
+box5 = max(r_[2] for r_ in s5['rects']) * max(r_[3] for r_ in s5['rects'])
+check('真外形混排：十字旁邊的零件會靠進空角（五個用掉的方形比以前的 367 × 178 小一成以上）', len(r5['result']['sheets']) == 1 and box5 < 367 * 178 * 0.9 and not s5['stats']['problems'], (box5, s5['rects'], s5['stats']['problems']))
+print('   五個：', s5['rects'], s5['trim'] and s5['trim']['left'])
 man = {'4': {str(s_['gi']): [[p['uid'], p['x'], p['y'], p['rot']] for p in s_['parts']] for s_ in A4}}
 rb = E('run', dict(jm, manual=man)); B4 = [s_ for s_ in rb['result']['sheets'] if s_['T'] == 4]
 def mv_(ref): return sim.parse(E('nc', {'ref': ref})['nc'])['moves']
 ma, mb = mv_(f"{ra['id']}/{A4[-1]['index'] - 1}"), mv_(f"{rb['id']}/{B4[-1]['index'] - 1}")
 check('手動排版：照自動排的位置放 → 片數一樣、刀路一樣、沒有問題、別的板厚不受影響',
-      len(A4) == len(B4) >= 2 and all(s_['manual'] and not s_['stats']['problems'] for s_ in B4) and len(ma) == len(mb) and max(abs(u[k] - w[k]) for u, w in zip(ma, mb) for k in (0, 1, 2)) <= 0.0011
+      len(A4) == len(B4) >= 1 and all(s_['manual'] and not s_['stats']['problems'] for s_ in B4) and len(ma) == len(mb) and max(abs(u[k] - w[k]) for u, w in zip(ma, mb) for k in (0, 1, 2)) <= 0.0011
       and all(not s_['manual'] for s_ in rb['result']['sheets'] if s_['T'] != 4), [s_['stats']['problems'] for s_ in B4])
 m2 = json.loads(json.dumps(man)); m2['4']['0'][1][1] = m2['4']['0'][0][1] + 5; m2['4']['0'][1][2] = m2['4']['0'][0][2] + 5
 rc = E('run', dict(jm, manual=m2)); c0 = [s_ for s_ in rc['result']['sheets'] if s_['T'] == 4][0]
