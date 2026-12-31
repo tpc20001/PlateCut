@@ -24,6 +24,7 @@ def build(out):
         if f.is_file():
             b = f.read_bytes()
             if f.suffix in ('.html', '.js', '.css', '.webmanifest'): b = b.replace(b'{{VERSION}}', ver.encode())
+            if f.name == 'nc.html': (out / 'nc').mkdir(exist_ok=True); (out / 'nc' / 'index.html').write_bytes(b); continue      # /nc/：機台下載 NC 的頁面（NC 檔直接上傳到網站倉庫的 nc/）
             (out / f.name).write_bytes(b)
     for n in ('shared.js', 'app.css'): shutil.copy(APP / n, out / n)
     (out / 'demo').mkdir(exist_ok=True)

@@ -21,6 +21,8 @@ jobs:
         run: python tests/test_web.py
       - name: 網頁測試（真的 Pyodide）＋截圖
         run: mkdir -p shots && python tests/test_web.py --pyodide --shots shots
+      - name: NC 下載頁測試
+        run: python tests/test_nc_page.py
       - name: 電腦版畫面測試（🧪 測試檔、下載檔名、2.5D 實體模擬）
         run: python tests/test_desktop.py --shots shots
       - name: 做網站

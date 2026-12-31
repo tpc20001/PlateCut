@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PlateCut　NC 下載</title>
+<link rel="icon" href="../icon-192.png">
+<style>
+body{margin:0;background:#0e1116;color:#e8ecf2;font:16px/1.5 system-ui,"Microsoft JhengHei",sans-serif}
+main{max-width:860px;margin:0 auto;padding:18px}
+h1{font-size:22px;margin:4px 0 14px}.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.b{background:#1b232d;color:#e8ecf2;border:1px solid #2c3744;border-radius:10px;padding:11px 18px;font:inherit;cursor:pointer;text-decoration:none}
+.b.acc{background:#e51e63;border-color:#e51e63;font-weight:700}
+.f{display:flex;align-items:center;gap:12px;background:#151a21;border:1px solid #232c37;border-radius:12px;padding:12px 14px;margin-bottom:8px}
+.f div{flex:1;min-width:0;word-break:break-all}.f{color:#e8ecf2}.f small,.mut{color:#8994a4}.err,.f small.err{color:#ff6b8f}
+</style>
+</head>
+<body><main>
+<h1>📥 NC 下載</h1>
+<div class="bar"><button class="b" id="re">🔄 重新整理</button><a class="b" id="up" target="_blank" rel="noopener" href="https://github.com/PlateCut/PlateCut.github.io/upload/main/nc">⬆ 上傳（要登入 GitHub）</a></div>
+<div id="list" class="mut">讀取中…</div>
+</main>
+<script>
+const API = 'https://api.github.com/repos/PlateCut/PlateCut.github.io/', $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+let files = [];
+// Mach3 會報錯的行：G2/G3 卻沒有 I、J、R；直線卻有 I、J
+function badLines(t) { let m = '', out = []; for (const l of t.split(/\r?\n/)) { for (const g of l.matchAll(/\bG0?([0-3])\b/g)) m = g[1];
+  const p = /[XYZ]-?[\d.]/.test(l), c = /[IJR]-?[\d.]/.test(l); if (p && (m === '2' || m === '3') !== c) out.push(l) } return out }
+async function load() {
+  const el = $('#list'); el.textContent = '讀取中…';
+  try {
+    const r = await fetch(API + 'contents/nc?t=' + Date.now(), { cache: 'no-store' });
+    if (r.status === 403 || r.status === 429) throw new Error('GitHub 限制一小時看 60 次，晚點再按重新整理');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    files = (await r.json()).filter(f => f.type === 'file' && /\.(nc|tap|cnc|ngc|gcode)$/i.test(f.name)).sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant', { numeric: true }));
+    el.innerHTML = files.length ? files.map((f, i) => `<div class="f"><div><b>${esc(f.name)}</b><br><small id="s${i}">${(f.size / 1024).toFixed(1)} KB</small></div><button class="b acc" data-i="${i}">⬇ 下載</button></div>`).join('') : '還沒有 NC 檔，按「⬆ 上傳」放進來';
+  } catch (e) { el.innerHTML = `<span class="err">❌ 讀不到清單：${esc(e.message)}</span>` }
+}
+$('#list').onclick = async e => {
+  const b = e.target.closest('[data-i]'); if (!b) return; const f = files[+b.dataset.i], s = $('#s' + b.dataset.i); b.disabled = true;
+  try {
+    const r = await fetch(API + 'git/blobs/' + f.sha, { headers: { Accept: 'application/vnd.github.raw' } }); if (!r.ok) throw new Error('HTTP ' + r.status);
+    const buf = await r.blob(), bad = badLines(await buf.text());
+    if (bad.length) { s.className = 'err'; s.textContent = `⛔ 沒有下載：這個檔有 ${bad.length} 行 Mach3 會報錯（${bad[0]}），請用新版 PlateCut 重新生成` }
+    else { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], { type: 'application/octet-stream' })); a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); s.className = ''; s.textContent = '✅ 已下載' }
+  } catch (x) { s.className = 'err'; s.textContent = '❌ 下載失敗：' + x.message }
+  b.disabled = false;
+};
+$('#re').onclick = load; load();
+</script>
+</body></html>
