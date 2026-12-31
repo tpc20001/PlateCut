@@ -114,4 +114,20 @@ ln = lambda pts: [('L', pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts)
 pr_ring = {'bbox': (0, 0, 100, 100), 'contour': [(ln(sq(20, 20, 60)), True), (ln(sq(0, 0, 100)), False)], 'pockets': []}
 pr_in = {'bbox': (0, 0, 20, 20), 'contour': [(ln(sq(0, 0, 20)), False)], 'pockets': []}
 check('手動排版：放在洞裡的零件排在外面那個前面切', JOB.inner_first([pr_ring, pr_in], [(0, 5, 5, 0), (1, 45, 45, 0), (1, 200, 5, 0)]) == [(1, 45, 45, 0), (0, 5, 5, 0), (1, 200, 5, 0)])
+import re as _re
+def strict(text):
+    m = None; bad = []
+    for l in text.splitlines():
+        for g in _re.findall(r'\bG(\d+)', l):
+            if g in ('0', '1', '2', '3'): m = g
+        c = set(_re.findall(r'([XYZIJR])-?[\d.]', l))
+        if c & set('XYZ') and (m in ('2', '3')) != bool(c & set('IJR')): bad.append(l)
+    return bad
+for od in ('feature', 'layer'):
+    rz = E('run', dict(jm, cam={'order': od})); bz = [l for s_ in rz['result']['sheets'] for l in strict(E('nc', {'ref': f"{rz['id']}/{s_['index'] - 1}"})['nc'])]
+    check(f'NC 照 Mach3 讀得懂：每個圓弧都有 I/J、直線都有 G1（{od}）', not bz, bz[:3])
+import cam as _cam
+badnc = E('nc', {'ref': f"{rz['id']}/0"})['nc']; k_ = _re.search(r'\n(N\d+ G3 [^\n]*)\n(N\d+) G1 (X[^\n]*)', badnc)
+badnc = badnc.replace(k_.group(0), f'\n{k_.group(1)}\n{k_.group(2)} {k_.group(3)}', 1)
+check('漏 G1 的 NC：自我檢查和模擬都會抓到', any('不完整' in q for q in _cam.check_nc(badnc, 99)) and sim.parse(badnc)['nerr'] >= 1)
 print('ENGINE TEST:', 'ALL PASS' if ok_all else 'FAIL'); sys.exit(0 if ok_all else 1)

@@ -18,6 +18,7 @@ def parse(text, rapid=5000.0, tool_dia=1.49):
     x = y = 0.0; z = 50.0; mode = 0; f = 1000.0
     moves = []          # [x, y, z, t, kind(, 圓弧編號)]  kind: 0=G0 1=直線切削 2=圓弧切成的小段
     t = 0.0; zmin = 0.0; bb = [1e9, 1e9, -1e9, -1e9]; n = 0; started = False
+    errs = []          # 機台（Mach3）會停下來報錯的行：G2/G3 卻沒有 I、J、R；直線卻有 I、J
     arcs = []          # 精確圓弧（量尺寸用）：[x0, y0, x1, y1, cx, cy, r, ccw, z]
     for ln in text.splitlines():
         s = ln.strip()
@@ -30,6 +31,7 @@ def parse(text, rapid=5000.0, tool_dia=1.49):
             if g in (0, 1, 2, 3): mode = g
         if 'F' in w: f = max(w['F'], 1.0)
         if not any(k in w for k in 'XYZ'): continue
+        if started and ((mode in (2, 3)) != any(k in w for k in 'IJR')): errs.append(s[:60])
         nx, ny, nz = w.get('X', x), w.get('Y', y), w.get('Z', z)
         if not started:
             x, y = nx, ny; started = True
@@ -60,4 +62,4 @@ def parse(text, rapid=5000.0, tool_dia=1.49):
         x, y, z = nx, ny, nz
         if z < 0 and mode != 0:
             zmin = min(zmin, z); bb = [min(bb[0], x), min(bb[1], y), max(bb[2], x), max(bb[3], y)]
-    return {'moves': moves, 'arcs': arcs, 'time': round(t, 1), 'zmin': zmin, 'bbox': bb, 'dia': tool_dia}
+    return {'moves': moves, 'arcs': arcs, 'time': round(t, 1), 'zmin': zmin, 'bbox': bb, 'dia': tool_dia, 'errs': errs[:5], 'nerr': len(errs)}

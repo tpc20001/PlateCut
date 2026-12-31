@@ -395,6 +395,7 @@ async function simulate(box, name, title = name) {
   const ss = R0 && R0.result ? (box === 'mem' ? (mref && String(R0.id) === mref[1] ? R0.result.sheets[+mref[2]] : null) : R0.result.sheets.find(x => x.saved === name || x.file === name)) : null;
   const sh = ss ? { L: ss.L || R0.sheet.L, W: ss.W || R0.sheet.W, T: +(ss.T || R0.sheet.T) || 0 } : null;
   modal(`<h2>▶ 模擬：${esc(title)}</h2>
+   ${sm.nerr ? `<div class="msg e" id="simErr">⛔ 這個 NC 機台會停下來報錯，不要拿去切（${sm.nerr} 行圓弧／直線指令不完整）：${esc(sm.errs[0])}</div>` : ''}
    <div class="simw"><canvas class="simg" id="cvg" hidden></canvas><canvas class="sim" id="cv"></canvas></div>
    <div class="row" style="margin-top:8px"><div class="seg" id="vm"><button data-v="2" class="on">2D</button><button data-v="3">🧊 2.5D</button></div><button class="b acc" id="play">▶ 播放</button>
    <div class="seg" id="spd"><button data-s="10">10×</button><button data-s="40" class="on">40×</button><button data-s="150">150×</button><button data-s="600">600×</button></div>

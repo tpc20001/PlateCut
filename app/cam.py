@@ -383,13 +383,15 @@ class NCWriter:
 
     def _mv(self, g, x=None, y=None, z=None, f=None, extra=''):
         w = []
-        if g != self.g: w.append(g); self.g = g
+        if g != self.g: w.append(g)                       # self.g／self.f 要等這一行真的寫出去才記（不然下一行會漏掉 G1，機台停在 G3 就報錯）
         if x is not None and (self.x is None or abs(x - self.x) > 5e-4): w.append('X' + fnum(x))
         if y is not None and (self.y is None or abs(y - self.y) > 5e-4): w.append('Y' + fnum(y))
         if z is not None and (self.z is None or abs(z - self.z) > 5e-4): w.append('Z' + fnum(z))
         if extra: w.append(extra)
-        if f is not None and g != 'G0' and f != self.f: w.append('F' + fnum(f)); self.f = f
+        if f is not None and g != 'G0' and f != self.f: w.append('F' + fnum(f))
         if not [t for t in w if t[0] in 'XYZIJ']: return
+        self.g = g
+        if f is not None and g != 'G0': self.f = f
         # 長度統計
         nx = self.x if x is None else x; ny = self.y if y is None else y; nz = self.z if z is None else z
         if self.x is not None and self.z is not None:
@@ -680,7 +682,7 @@ def check_nc(text, open_ok=0):
     """輸出後自己再讀一次：每段圓弧的起點、終點到圓心一樣遠；每一圈下刀後回到下刀點；結尾 Z25 M5 M30；沒有中文、括號、G28."""
     import re
     probs = []
-    x = y = None; mode = None; seg = None; bad_arc = 0; full_arc = 0; open_loops = 0; mv = []
+    x = y = None; mode = None; seg = None; bad_arc = 0; full_arc = 0; no_ctr = 0; open_loops = 0; mv = []
     for l in text.splitlines():
         if re.search(r'[^\x20-\x7e]', l): probs.append('有非英數字元'); break
         if '(' in l or 'G28' in l: probs.append('有括號註解或 G28'); break
@@ -688,6 +690,8 @@ def check_nc(text, open_ok=0):
         for g in re.findall(r'\bG(\d+)', l):
             if g in ('0', '1', '2', '3'): mode = g
         nx, ny = wds.get('X', x), wds.get('Y', y)
+        if mode in ('2', '3') and any(k in wds for k in 'XYZ') and not any(k in wds for k in 'IJR'): no_ctr += 1     # Mach3：R i j k words all missing for arc
+        if mode in (None, '0', '1') and ('I' in wds or 'J' in wds): no_ctr += 1
         if mode in ('2', '3') and ('I' in wds or 'J' in wds):
             cx, cy = x + wds.get('I', 0), y + wds.get('J', 0)
             if abs(math.hypot(x - cx, y - cy) - math.hypot(nx - cx, ny - cy)) > 0.005: bad_arc += 1
@@ -709,6 +713,7 @@ def check_nc(text, open_ok=0):
             seg = None
         x, y = nx, ny
     if bad_arc: probs.append(f'{bad_arc} 段圓弧算錯')
+    if no_ctr: probs.append(f'{no_ctr} 行圓弧／直線指令不完整（機台會停下來報錯）')
     if full_arc: probs.append(f'{full_arc} 段圓弧頭尾同一點（機台會切一整圈，會吃進零件）')
     if open_loops > open_ok: probs.append(f'{open_loops} 圈沒有回到起點（會切不完整）')
     tail = [l for l in text.splitlines() if l.strip() and l.strip() != '%'][-3:]
